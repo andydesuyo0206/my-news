@@ -557,7 +557,23 @@ _WDAY_EN = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
 
 # 鮮度フィルタ：公開から FRESH_HOURS 時間以内の記事のみ取り込み・表示する
-FRESH_HOURS = 72
+def _env_hours(name: str, default: int) -> int:
+    try:
+        v = int(os.environ.get(name, default))
+        return v if v > 0 else default
+    except (TypeError, ValueError):
+        return default
+
+
+FRESH_HOURS = _env_hours('FRESH_HOURS', 72)   # Render の環境変数で変更可（既定72時間）
+
+# フィード別の死活記録（/health で公開）。キー: 'カテゴリ/ソース名'
+_feed_status: dict = {}
+
+
+def _record_feed(category: str, source: str, url: str, **info) -> None:
+    """フィード取得結果を記録する。state: ok / stale(全記事が古い) / empty(0件・HTTPエラー) / error(例外)"""
+    _feed_status[f'{category}/{source}'] = {'url': url, 'checked_at': int(time.time()), **info}
 
 
 def entry_datetime(entry):
@@ -643,6 +659,7 @@ def _translate_lines(lines: list[str]) -> list[str]:
 def fetch_feed(source: str, url: str, category: str = '') -> list:
     try:
         feed = feedparser.parse(url)
+        http = getattr(feed, 'status', None)
         # feedparser が XML 解析エラーを検出した場合はログ
         if getattr(feed, 'bozo', False):
             bozo_exc = getattr(feed, 'bozo_exception', None)
@@ -650,9 +667,12 @@ def fetch_feed(source: str, url: str, category: str = '') -> list:
                 print(f'[WARN] {source} 不正XML（エントリ取得済み）: {type(bozo_exc).__name__}')
             elif not feed.entries:
                 print(f'[WARN] {source} 解析失敗: {bozo_exc}')
+                _record_feed(category, source, url, state='empty', http=http, entries=0, fresh=0,
+                             error=type(bozo_exc).__name__ if bozo_exc else None)
                 return []
         if not feed.entries:
-            print(f'[WARN] {source} エントリ0件（HTTP {getattr(feed, "status", "?")}）: {url}')
+            print(f'[WARN] {source} エントリ0件（HTTP {http or "?"}）: {url}')
+            _record_feed(category, source, url, state='empty', http=http, entries=0, fresh=0)
             return []
 
         # 鮮度フィルタ（取り込み側）：公開から FRESH_HOURS 以内のみ採用し、新しい順に並べる。
@@ -660,16 +680,25 @@ def fetch_feed(source: str, url: str, category: str = '') -> list:
         now_ts = time.time()
         kw_re = _KEYWORD_FEEDS.get((category, source))
         dated = []
+        newest_ts = None   # フィード内の最新記事（鮮度に関係なく）。更新停止の検知用
+        fresh_cnt = 0
         for entry in feed.entries:
             dt = entry_datetime(entry)
             ts = dt.timestamp() if dt else None
+            if ts is not None and (newest_ts is None or ts > newest_ts):
+                newest_ts = ts
             if not is_fresh(ts, now_ts):
                 continue
+            fresh_cnt += 1
             # 判定はタイトルのみ（要約には関連記事の定型文が混ざり誤爆するため）
             if kw_re and not kw_re.search(entry.get('title', '')):
                 continue   # キーワード絞り込みフィード：カテゴリ外の記事は採用しない
             dated.append((ts, entry))
         dated.sort(key=lambda x: x[0], reverse=True)
+        _record_feed(category, source, url,
+                     state='ok' if fresh_cnt else 'stale', http=http,
+                     entries=len(feed.entries), fresh=fresh_cnt, adopted=len(dated),
+                     newest_age_h=round((now_ts - newest_ts) / 3600, 1) if newest_ts else None)
         dropped = len(feed.entries) - len(dated)
         if dropped:
             print(f'[DEBUG] fetch_feed: {source} 古い/日時不明 {dropped}/{len(feed.entries)}件を除外')
@@ -705,7 +734,34 @@ def fetch_feed(source: str, url: str, category: str = '') -> list:
         return articles
     except Exception as e:
         print(f'[WARN] {source} 取得失敗: {e}')
+        _record_feed(category, source, url, state='error', http=None, entries=0, fresh=0,
+                     error=f'{type(e).__name__}: {e}'[:120])
         return []
+
+
+def _norm_link(link: str) -> str:
+    """重複判定用にURLを正規化（クエリ・フラグメント・末尾スラッシュ・http/httpsの差を無視）"""
+    p = urllib.parse.urlsplit(link or '')
+    return f'{p.netloc.lower()}{p.path.rstrip("/")}' if p.netloc else (link or '')
+
+
+def dedupe_across_categories(result: dict) -> dict:
+    """同一記事（リンク一致）が複数カテゴリに出ないよう、先に処理したカテゴリを優先して残す。
+    専門カテゴリ（政治・経済…）を先に確定し、総合の「主要」は最後に回して重複分を譲る。
+    """
+    order = [c for c in result if c != '主要'] + (['主要'] if '主要' in result else [])
+    seen: set = set()
+    out = {}
+    for cat in order:
+        kept = []
+        for a in result[cat]:
+            key = _norm_link(a.get('link'))
+            if key and key != '#' and key in seen:
+                continue
+            seen.add(key)
+            kept.append(a)
+        out[cat] = kept
+    return {c: out[c] for c in result}   # 元のカテゴリ順を維持
 
 
 def interleave(sources_articles: list) -> list:
@@ -756,6 +812,7 @@ def get_all_news() -> dict:
         merged.sort(key=lambda a: a.get('ts') or 0, reverse=True)
         result[category] = merged
 
+    result = dedupe_across_categories(result)   # カテゴリ横断の同一記事を除去
     _cache = result
     _cache_ts = time.time()
     # RSSに画像がない記事の og:image をバックグラウンドで非同期取得（ページ表示をブロックしない）
@@ -2590,6 +2647,7 @@ def index():
         shunshuu=get_shunshuu(news),
         now=now,
         weekday=WEEKDAY_JP[now.weekday()],
+        fresh_hours=FRESH_HOURS,
         last_updated=(lambda d: f"{d.hour}:{d.minute:02d}")(datetime.fromtimestamp(_cache_ts, JST)) if _cache_ts else '—',
         today_event=get_today_special(),
         shasetsu_comment=ai['shasetsu'],
@@ -2662,10 +2720,17 @@ def health():
     """ヘルスチェックエンドポイント（UptimeRobot / Render等の監視用）"""
     from flask import jsonify
     cache_age = int(time.time() - _cache_ts) if _cache_ts else -1
+    feeds = dict(sorted(_feed_status.items()))
+    unhealthy = {k: v['state'] for k, v in feeds.items() if v['state'] != 'ok'}
     return jsonify({
         'status': 'ok',
         'cache_age_sec': cache_age,
         'cache_valid': cache_age >= 0 and cache_age < CACHE_TTL,
+        'fresh_hours': FRESH_HOURS,
+        # フィード別の死活。state: ok / stale(更新停止) / empty(404等・0件) / error(例外)
+        'feeds_total': len(feeds),
+        'feeds_unhealthy': unhealthy,
+        'feeds': feeds,
     })
 
 
