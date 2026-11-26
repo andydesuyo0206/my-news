@@ -12,7 +12,7 @@ import threading
 import urllib.request
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 from flask import Flask, render_template, redirect
 
@@ -37,43 +37,46 @@ def add_security_headers(resp):
 # ─── 健司選定 RSSフィード（NHKは各カテゴリ末尾に配置し偏りを抑制） ──
 
 FEEDS = {
+    # ※ 2026-11-26 に全URLの生存・鮮度（72h以内の記事あり）を再検証済み。
+    #   NHK は 2026-08-08 から配信停止中だが、再開時に自動復帰するよう末尾に残す（鮮度フィルタで古い記事は出ない）。
+    #   フィード追加・差替え時は必ず生存＋鮮度テストをすること。
     '主要': [
         ('朝日新聞',      'https://www.asahi.com/rss/asahi/newsheadlines.rdf'),
         ('毎日新聞',      'https://mainichi.jp/rss/etc/mainichi-flash.rss'),
-        ('47NEWS',        'https://www.47news.jp/articles.rss'),
         ('Yahoo!ニュース', 'https://news.yahoo.co.jp/rss/topics/top-picks.xml'),
-        ('財経新聞',      'https://www.zaikei.co.jp/rss/news.rdf'),
+        ('時事通信',      'https://www.jiji.com/rss/ranking.rdf'),
+        ('TBS NEWS DIG',  'https://newsdig.tbs.co.jp/list/feed/rss'),
         ('NHK',           'https://www3.nhk.or.jp/rss/news/cat0.xml'),   # 末尾
     ],
     '経済': [
         ('日経ビジネス',   'https://business.nikkei.com/rss/sns/nb.rdf'),  # 日経系を先頭に
-        ('ダイヤモンドOL', 'https://diamond.jp/list/feed/rss'),            # 日経寄り強化
         ('東洋経済',       'https://toyokeizai.net/list/feed/rss'),
-        ('Bloomberg',      'https://feeds.bloomberg.com/markets/news.rss'),  # 英語・高信頼（旧Reuters差替え）
-        ('プレジデントOL', 'https://president.jp/list/feed/rss'),
-        ('財経新聞 経済',  'https://www.zaikei.co.jp/rss/economy.rdf'),
+        ('Bloomberg',      'https://feeds.bloomberg.com/markets/news.rss'),  # 英語・高信頼
+        ('プレジデントOL', 'https://president.jp/list/rss'),
+        ('朝日新聞 経済',  'https://www.asahi.com/rss/asahi/business.rdf'),
+        ('Yahoo! 経済',    'https://news.yahoo.co.jp/rss/categories/business.xml'),
         ('NHK経済',        'https://www3.nhk.or.jp/rss/news/cat3.xml'),  # 末尾
     ],
     '政治': [
-        ('財経新聞 政治', 'https://www.zaikei.co.jp/rss/politics.rdf'),
-        ('Yahoo! 政治',   'https://news.yahoo.co.jp/rss/topics/politics.xml'),
-        ('朝日新聞 政治', 'https://www.asahi.com/rss/politics/index.rdf'),
+        ('朝日新聞 政治', 'https://www.asahi.com/rss/asahi/politics.rdf'),
+        # 政治専用フィードが無い媒体は、総合フィードを政治キーワードで絞り込む（_KEYWORD_FEEDS 参照）
+        ('毎日新聞 政治', 'https://mainichi.jp/rss/etc/mainichi-flash.rss'),
+        ('TBS 政治',      'https://newsdig.tbs.co.jp/list/feed/rss'),
+        ('時事通信 政治', 'https://www.jiji.com/rss/ranking.rdf'),
         ('NHK政治',       'https://www3.nhk.or.jp/rss/news/cat4.xml'),   # 末尾
     ],
     '国際': [  # 日本語ソース優先＋高信頼の海外ソース
-        ('AFP BB News',        'https://feeds.afpbb.com/rss/afpbb/afpbbnews'),
         ('BBC Japan',          'https://feeds.bbci.co.uk/japanese/rss.xml'),
-        ('CNN.co.jp',          'https://feeds.cnn.co.jp/rss/cnn/cnn.rdf'),   # 日本語（旧Reuters差替え）
-        ('ニューズウィーク日本', 'https://www.newsweekjapan.jp/feed/'),
+        ('CNN.co.jp',          'https://feeds.cnn.co.jp/rss/cnn/cnn.rdf'),
         ('DW News',            'https://rss.dw.com/rdf/rss-en-world'),        # 英語・独公共放送
         ('ABC Australia',      'https://www.abc.net.au/news/feed/51120/rss.xml'),  # 英語・豪公共放送
-        ('Yahoo! 国際',        'https://news.yahoo.co.jp/rss/topics/world.xml'),
+        ('Yahoo! 国際',        'https://news.yahoo.co.jp/rss/categories/world.xml'),
         ('NHK国際',            'https://www3.nhk.or.jp/rss/news/cat5.xml'),
     ],
     'IT・テック': [
         ('ITmedia',       'https://rss.itmedia.co.jp/rss/2.0/news_bursts.xml'),
+        ('ITmedia AI+',   'https://rss.itmedia.co.jp/rss/2.0/aiplus.xml'),
         ('日経クロステック', 'https://xtech.nikkei.com/rss/index.rdf'),   # 日経IT部門
-        ('Wired JP',      'https://wired.jp/rss/'),
         ('GIGAZINE',      'https://gigazine.net/news/rss_2.0/'),
         ('The Verge',     'https://www.theverge.com/rss/index.xml'),          # 英語・テック専門
         ('Bloomberg Tech', 'https://feeds.bloomberg.com/technology/news.rss'), # 英語・テック×経済
@@ -81,16 +84,30 @@ FEEDS = {
         ('Impress',       'https://www.watch.impress.co.jp/data/rss/1.0/ipw/feed.rdf'),
     ],
     '文化・科学': [
-        ('現代ビジネス', 'https://gendai.media/rss'),
-        ('NHK科学',      'https://www3.nhk.or.jp/rss/news/cat7.xml'),
-        ('NHK文化',      'https://www3.nhk.or.jp/rss/news/cat2.xml'),
+        ('現代ビジネス',   'https://gendai.media/list/feed/rss'),
+        ('朝日新聞 文化',  'https://www.asahi.com/rss/asahi/culture.rdf'),
+        ('朝日新聞 科学',  'https://www.asahi.com/rss/asahi/science.rdf'),
+        ('Yahoo! 科学',    'https://news.yahoo.co.jp/rss/categories/science.xml'),
+        ('sorae',          'https://sorae.info/feed'),
+        ('NHK科学',        'https://www3.nhk.or.jp/rss/news/cat7.xml'),
+        ('NHK文化',        'https://www3.nhk.or.jp/rss/news/cat2.xml'),
     ],
     '国内・社会': [
-        # 注：朝日・47NEWS・毎日は「主要」と重複のため除外（メモリ節約）
-        ('Yahoo! 国内',   'https://news.yahoo.co.jp/rss/topics/domestic.xml'),
-        ('財経新聞 社会', 'https://www.zaikei.co.jp/rss/social.rdf'),
+        # 注：朝日・毎日は「主要」と重複のため除外（メモリ節約）
+        ('Yahoo! 国内',   'https://news.yahoo.co.jp/rss/categories/domestic.xml'),
+        ('TBS 社会',      'https://newsdig.tbs.co.jp/list/feed/rss'),
         ('NHK社会',       'https://www3.nhk.or.jp/rss/news/cat1.xml'),
     ],
+}
+
+# 総合フィードをキーワードで絞り込むソース：(カテゴリ, ソース名) → 正規表現（タイトルに一致した記事のみ採用）
+_POLITICS_RE = re.compile(
+    r'首相|政府|内閣|官房長官|国会|与党|野党|自民|立憲|維新|公明|国民民主|共産|参院|衆院|参議院|衆議院|'
+    r'議員|閣僚|大臣|外相|財務相|防衛相|総理|選挙|政権|知事選|都知事|予算案|法案|党首|幹事長|政調会長|問責|会談')
+_KEYWORD_FEEDS = {
+    ('政治', '毎日新聞 政治'): _POLITICS_RE,
+    ('政治', 'TBS 政治'):      _POLITICS_RE,
+    ('政治', '時事通信 政治'): _POLITICS_RE,
 }
 
 # ─── キャッシュ ──────────────────────────────────────────────────
@@ -539,16 +556,39 @@ def get_entry_image(entry) -> str:
 _WDAY_EN = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
 
+# 鮮度フィルタ：公開から FRESH_HOURS 時間以内の記事のみ取り込み・表示する
+FRESH_HOURS = 72
+
+
+def entry_datetime(entry):
+    """エントリの公開日時を JST の datetime で返す。取得できなければ None。
+
+    RSS 2.0 は published_parsed だが、RDF/RSS1.0（朝日・日経・CNN・ITmedia系など）は
+    dc:date が updated_parsed にのみ入るため、そちらにもフォールバックする。
+    """
+    for key in ('published_parsed', 'updated_parsed'):
+        t = entry.get(key)
+        if t:
+            try:
+                return datetime(*t[:6], tzinfo=timezone.utc).astimezone(JST)
+            except Exception:
+                continue
+    return None
+
+
+def is_fresh(ts, now: float | None = None) -> bool:
+    """ts（epoch秒）が FRESH_HOURS 以内か。ts 不明（None）は古い扱い。"""
+    if ts is None:
+        return False
+    now = time.time() if now is None else now
+    return -3600 <= now - ts <= FRESH_HOURS * 3600  # 未来側は時計ずれ1hまで許容
+
+
 def fmt_published(entry) -> str:
     """feedparserエントリの公開日時を JST の 'YYYY/MM/DD(Tue) HH:MM' 形式で返す"""
-    pub = entry.get('published_parsed')
-    if pub:
-        try:
-            dt = datetime(*pub[:6], tzinfo=timezone.utc).astimezone(JST)
-            wday = _WDAY_EN[dt.weekday()]
-            return f'{dt.strftime("%Y/%m/%d")}({wday}) {dt.strftime("%H:%M")}'
-        except Exception:
-            pass
+    dt = entry_datetime(entry)
+    if dt:
+        return f'{dt.strftime("%Y/%m/%d")}({_WDAY_EN[dt.weekday()]}) {dt.strftime("%H:%M")}'
     return entry.get('published', '')
 
 
@@ -611,8 +651,31 @@ def fetch_feed(source: str, url: str, category: str = '') -> list:
             elif not feed.entries:
                 print(f'[WARN] {source} 解析失敗: {bozo_exc}')
                 return []
+        if not feed.entries:
+            print(f'[WARN] {source} エントリ0件（HTTP {getattr(feed, "status", "?")}）: {url}')
+            return []
+
+        # 鮮度フィルタ（取り込み側）：公開から FRESH_HOURS 以内のみ採用し、新しい順に並べる。
+        # 更新が止まったフィード（例: NHK が 2026-08-08 で凍結）の古い記事をここで遮断する。
+        now_ts = time.time()
+        kw_re = _KEYWORD_FEEDS.get((category, source))
+        dated = []
+        for entry in feed.entries:
+            dt = entry_datetime(entry)
+            ts = dt.timestamp() if dt else None
+            if not is_fresh(ts, now_ts):
+                continue
+            # 判定はタイトルのみ（要約には関連記事の定型文が混ざり誤爆するため）
+            if kw_re and not kw_re.search(entry.get('title', '')):
+                continue   # キーワード絞り込みフィード：カテゴリ外の記事は採用しない
+            dated.append((ts, entry))
+        dated.sort(key=lambda x: x[0], reverse=True)
+        dropped = len(feed.entries) - len(dated)
+        if dropped:
+            print(f'[DEBUG] fetch_feed: {source} 古い/日時不明 {dropped}/{len(feed.entries)}件を除外')
+
         articles = []
-        for entry in feed.entries[:6]:  # メモリ節約のため8→6に削減
+        for ts, entry in dated[:6]:  # メモリ節約のため8→6に削減
             raw     = entry.get('summary', entry.get('description', ''))
             summary = strip_html(raw)
             title   = entry.get('title', '（タイトルなし）')
@@ -625,6 +688,7 @@ def fetch_feed(source: str, url: str, category: str = '') -> list:
                 'link':      entry.get('link', '#'),
                 'summary':   summary[:220] + '…' if len(summary) > 220 else summary,
                 'published': pub,
+                'ts':        ts,        # epoch秒（鮮度判定・並び替え用）
                 'source':    source,
                 'image':     image,
             })
@@ -687,7 +751,10 @@ def get_all_news() -> dict:
     result = {}
     for category, sources in FEEDS.items():
         per_source = [raw_results.get((category, src), []) for src, _ in sources]
-        result[category] = interleave(per_source)
+        # 各ソースは新しい順。カテゴリ全体も公開日時の降順にし、先頭＝最新記事にする
+        merged = interleave(per_source)
+        merged.sort(key=lambda a: a.get('ts') or 0, reverse=True)
+        result[category] = merged
 
     _cache = result
     _cache_ts = time.time()
@@ -2491,6 +2558,10 @@ def get_kotoba() -> dict:
 def index():
     news      = get_all_news()
     now       = datetime.now(JST)
+
+    # 鮮度フィルタ（表示側）：キャッシュ滞留中に72hを超えた記事を落とす。全滅なら空リスト＝「新しい記事がありません」
+    now_ts = time.time()
+    news = {cat: [a for a in arts if is_fresh(a.get('ts'), now_ts)] for cat, arts in news.items()}
 
     # OGP キャッシュから画像を補完（画像がない記事にバックグラウンド取得結果を適用）
     # 元の _cache は変更せず、リクエストごとにシャローコピーでマージ

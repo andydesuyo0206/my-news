@@ -849,7 +849,12 @@
 
       <!-- 主要ニュース一覧（overview の続き・独立セクションとして表示） -->
       {% set main_arts = news.get('主要', []) %}
-      {% if main_arts %}
+      {% if not main_arts %}
+        <section id="shuyo" class="ns" style="--cat:#1e4d8c;">
+          <div class="ns-hd"><span>🗞</span><h2 class="ns-hd-title">主要ニュース</h2></div>
+          <div class="no-art">新しい記事がありません（直近72時間）</div>
+        </section>
+      {% else %}
         <section id="shuyo" class="ns" style="--cat:#1e4d8c;">
           <div class="ns-hd"><span>🗞</span><h2 class="ns-hd-title">主要ニュース</h2></div>
           {% for art in main_arts[:5] %}
@@ -884,7 +889,7 @@
             </div>
             {% if art.image %}<img class="art-thumb" src="{{ art.image }}" alt="" loading="lazy" onerror="this.outerHTML='<div class=\'art-thumb art-thumb-ph\' aria-hidden=\'true\'></div>'">{% else %}<div class="art-thumb art-thumb-ph" data-ogp="{{ art.link }}" aria-hidden="true"></div>{% endif %}
           </div>
-        {% endfor %}{% else %}<div class="no-art">記事を取得中です…</div>{% endif %}
+        {% endfor %}{% else %}<div class="no-art">新しい記事がありません（直近72時間）</div>{% endif %}
       </section>
 
       <!-- 政治 -->
@@ -903,7 +908,7 @@
             </div>
             {% if art.image %}<img class="art-thumb" src="{{ art.image }}" alt="" loading="lazy" onerror="this.outerHTML='<div class=\'art-thumb art-thumb-ph\' aria-hidden=\'true\'></div>'">{% else %}<div class="art-thumb art-thumb-ph" data-ogp="{{ art.link }}" aria-hidden="true"></div>{% endif %}
           </div>
-        {% endfor %}{% else %}<div class="no-art">記事を取得中です…</div>{% endif %}
+        {% endfor %}{% else %}<div class="no-art">新しい記事がありません（直近72時間）</div>{% endif %}
       </section>
 
       <!-- 国際 -->
@@ -922,7 +927,7 @@
             </div>
             {% if art.image %}<img class="art-thumb" src="{{ art.image }}" alt="" loading="lazy" onerror="this.outerHTML='<div class=\'art-thumb art-thumb-ph\' aria-hidden=\'true\'></div>'">{% else %}<div class="art-thumb art-thumb-ph" data-ogp="{{ art.link }}" aria-hidden="true"></div>{% endif %}
           </div>
-        {% endfor %}{% else %}<div class="no-art">記事を取得中です…</div>{% endif %}
+        {% endfor %}{% else %}<div class="no-art">新しい記事がありません（直近72時間）</div>{% endif %}
       </section>
 
       <!-- IT・テック -->
@@ -941,7 +946,7 @@
             </div>
             {% if art.image %}<img class="art-thumb" src="{{ art.image }}" alt="" loading="lazy" onerror="this.outerHTML='<div class=\'art-thumb art-thumb-ph\' aria-hidden=\'true\'></div>'">{% else %}<div class="art-thumb art-thumb-ph" data-ogp="{{ art.link }}" aria-hidden="true"></div>{% endif %}
           </div>
-        {% endfor %}{% else %}<div class="no-art">記事を取得中です…</div>{% endif %}
+        {% endfor %}{% else %}<div class="no-art">新しい記事がありません（直近72時間）</div>{% endif %}
       </section>
 
       <!-- 国内・社会 -->
@@ -960,7 +965,7 @@
             </div>
             {% if art.image %}<img class="art-thumb" src="{{ art.image }}" alt="" loading="lazy" onerror="this.outerHTML='<div class=\'art-thumb art-thumb-ph\' aria-hidden=\'true\'></div>'">{% else %}<div class="art-thumb art-thumb-ph" data-ogp="{{ art.link }}" aria-hidden="true"></div>{% endif %}
           </div>
-        {% endfor %}{% else %}<div class="no-art">記事を取得中です…</div>{% endif %}
+        {% endfor %}{% else %}<div class="no-art">新しい記事がありません（直近72時間）</div>{% endif %}
       </section>
 
       <!-- 文化・科学 -->
@@ -979,7 +984,7 @@
             </div>
             {% if art.image %}<img class="art-thumb" src="{{ art.image }}" alt="" loading="lazy" onerror="this.outerHTML='<div class=\'art-thumb art-thumb-ph\' aria-hidden=\'true\'></div>'">{% else %}<div class="art-thumb art-thumb-ph" data-ogp="{{ art.link }}" aria-hidden="true"></div>{% endif %}
           </div>
-        {% endfor %}{% else %}<div class="no-art">記事を取得中です…</div>{% endif %}
+        {% endfor %}{% else %}<div class="no-art">新しい記事がありません（直近72時間）</div>{% endif %}
       </section>
 
     </main>
