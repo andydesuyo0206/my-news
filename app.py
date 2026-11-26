@@ -38,7 +38,7 @@ def add_security_headers(resp):
 
 FEEDS = {
     # ※ 2026-11-26 に全URLの生存・鮮度（72h以内の記事あり）を再検証済み。
-    #   NHK は 2026-08-08 から配信停止中だが、再開時に自動復帰するよう末尾に残す（鮮度フィルタで古い記事は出ない）。
+    #   NHK は旧 www3.nhk.or.jp/rss/news/ が 2026-08-08 で凍結され、www.nhk.or.jp/rss/news/ へ移転していた。
     #   フィード追加・差替え時は必ず生存＋鮮度テストをすること。
     '主要': [
         ('朝日新聞',      'https://www.asahi.com/rss/asahi/newsheadlines.rdf'),
@@ -46,7 +46,7 @@ FEEDS = {
         ('Yahoo!ニュース', 'https://news.yahoo.co.jp/rss/topics/top-picks.xml'),
         ('時事通信',      'https://www.jiji.com/rss/ranking.rdf'),
         ('TBS NEWS DIG',  'https://newsdig.tbs.co.jp/list/feed/rss'),
-        ('NHK',           'https://www3.nhk.or.jp/rss/news/cat0.xml'),   # 末尾
+        ('NHK',           'https://www.nhk.or.jp/rss/news/cat0.xml'),   # 末尾
     ],
     '経済': [
         ('日経ビジネス',   'https://business.nikkei.com/rss/sns/nb.rdf'),  # 日経系を先頭に
@@ -55,7 +55,7 @@ FEEDS = {
         ('プレジデントOL', 'https://president.jp/list/rss'),
         ('朝日新聞 経済',  'https://www.asahi.com/rss/asahi/business.rdf'),
         ('Yahoo! 経済',    'https://news.yahoo.co.jp/rss/categories/business.xml'),
-        ('NHK経済',        'https://www3.nhk.or.jp/rss/news/cat3.xml'),  # 末尾
+        ('NHK経済',        'https://www.nhk.or.jp/rss/news/cat3.xml'),  # 末尾
     ],
     '政治': [
         ('朝日新聞 政治', 'https://www.asahi.com/rss/asahi/politics.rdf'),
@@ -63,21 +63,23 @@ FEEDS = {
         ('毎日新聞 政治', 'https://mainichi.jp/rss/etc/mainichi-flash.rss'),
         ('TBS 政治',      'https://newsdig.tbs.co.jp/list/feed/rss'),
         ('時事通信 政治', 'https://www.jiji.com/rss/ranking.rdf'),
-        ('NHK政治',       'https://www3.nhk.or.jp/rss/news/cat4.xml'),   # 末尾
+        ('NHK政治',       'https://www.nhk.or.jp/rss/news/cat4.xml'),   # 末尾
     ],
     '国際': [  # 日本語ソース優先＋高信頼の海外ソース
+        ('AFP BB News',        'http://feeds.afpbb.com/rss/afpbb/afpbbnews'),  # https は証明書不一致のため http
         ('BBC Japan',          'https://feeds.bbci.co.uk/japanese/rss.xml'),
         ('CNN.co.jp',          'https://feeds.cnn.co.jp/rss/cnn/cnn.rdf'),
         ('DW News',            'https://rss.dw.com/rdf/rss-en-world'),        # 英語・独公共放送
         ('ABC Australia',      'https://www.abc.net.au/news/feed/51120/rss.xml'),  # 英語・豪公共放送
         ('Yahoo! 国際',        'https://news.yahoo.co.jp/rss/categories/world.xml'),
-        ('NHK国際',            'https://www3.nhk.or.jp/rss/news/cat5.xml'),
+        ('NHK国際',            'https://www.nhk.or.jp/rss/news/cat5.xml'),
     ],
     'IT・テック': [
         ('ITmedia',       'https://rss.itmedia.co.jp/rss/2.0/news_bursts.xml'),
         ('ITmedia AI+',   'https://rss.itmedia.co.jp/rss/2.0/aiplus.xml'),
         ('日経クロステック', 'https://xtech.nikkei.com/rss/index.rdf'),   # 日経IT部門
         ('GIGAZINE',      'https://gigazine.net/news/rss_2.0/'),
+        ('Wired JP',      'https://wired.jp/rssfeeder/'),
         ('The Verge',     'https://www.theverge.com/rss/index.xml'),          # 英語・テック専門
         ('Bloomberg Tech', 'https://feeds.bloomberg.com/technology/news.rss'), # 英語・テック×経済
         ('CNET Japan',    'http://feeds.japan.cnet.com/rss/cnet/all.rdf'),
@@ -89,14 +91,14 @@ FEEDS = {
         ('朝日新聞 科学',  'https://www.asahi.com/rss/asahi/science.rdf'),
         ('Yahoo! 科学',    'https://news.yahoo.co.jp/rss/categories/science.xml'),
         ('sorae',          'https://sorae.info/feed'),
-        ('NHK科学',        'https://www3.nhk.or.jp/rss/news/cat7.xml'),
-        ('NHK文化',        'https://www3.nhk.or.jp/rss/news/cat2.xml'),
+        ('NHK科学',        'https://www.nhk.or.jp/rss/news/cat7.xml'),
+        ('NHK文化',        'https://www.nhk.or.jp/rss/news/cat2.xml'),
     ],
     '国内・社会': [
         # 注：朝日・毎日は「主要」と重複のため除外（メモリ節約）
         ('Yahoo! 国内',   'https://news.yahoo.co.jp/rss/categories/domestic.xml'),
         ('TBS 社会',      'https://newsdig.tbs.co.jp/list/feed/rss'),
-        ('NHK社会',       'https://www3.nhk.or.jp/rss/news/cat1.xml'),
+        ('NHK社会',       'https://www.nhk.or.jp/rss/news/cat1.xml'),
     ],
 }
 
@@ -104,6 +106,9 @@ FEEDS = {
 _POLITICS_RE = re.compile(
     r'首相|政府|内閣|官房長官|国会|与党|野党|自民|立憲|維新|公明|国民民主|共産|参院|衆院|参議院|衆議院|'
     r'議員|閣僚|大臣|外相|財務相|防衛相|総理|選挙|政権|知事選|都知事|予算案|法案|党首|幹事長|政調会長|問責|会談')
+# 政治語を含んでいてもスポーツ・芸能の話題は除外（例:「首相杯」「国会議員野球大会」など）
+_POLITICS_EXCLUDE_RE = re.compile(r'野球|サッカー|ソフトボール|バスケ|ラグビー|五輪|オリンピック|優勝|芸能|俳優|歌手|アイドル')
+_KEYWORD_EXCLUDE = {'政治': _POLITICS_EXCLUDE_RE}
 _KEYWORD_FEEDS = {
     ('政治', '毎日新聞 政治'): _POLITICS_RE,
     ('政治', 'TBS 政治'):      _POLITICS_RE,
@@ -372,8 +377,14 @@ _ogp_lock              = threading.Lock()
 _ogp_executor          = ThreadPoolExecutor(max_workers=4, thread_name_prefix='ogp')  # I/Oバウンドのため4並列
 
 
+# og:image 取得を恒常的に拒否（403）するホスト。無駄なリクエストを避けカテゴリ別タイルで代替する
+_OGP_BLOCKED_HOSTS = {'mainichi.jp'}
+
+
 def _ogp_should_skip(link: str) -> bool:
     """取得済み・処理中・失敗直後（TTL内）のリンクはスキップ。呼び出し側でロック不要"""
+    if urllib.parse.urlsplit(link or '').netloc.lower() in _OGP_BLOCKED_HOSTS:
+        return True
     with _ogp_lock:
         if link in _ogp_cache:
             return True
@@ -600,6 +611,20 @@ def is_fresh(ts, now: float | None = None) -> bool:
     return -3600 <= now - ts <= FRESH_HOURS * 3600  # 未来側は時計ずれ1hまで許容
 
 
+def fmt_ago(ts, now: float | None = None) -> str:
+    """epoch秒を「たった今 / 25分前 / 3時間前 / 2日前」に変換（鮮度が一目で分かるように）"""
+    if ts is None:
+        return ''
+    sec = max(0, (time.time() if now is None else now) - ts)
+    if sec < 300:
+        return 'たった今'
+    if sec < 3600:
+        return f'{int(sec // 60)}分前'
+    if sec < 86400:
+        return f'{int(sec // 3600)}時間前'
+    return f'{int(sec // 86400)}日前'
+
+
 def fmt_published(entry) -> str:
     """feedparserエントリの公開日時を JST の 'YYYY/MM/DD(Tue) HH:MM' 形式で返す"""
     dt = entry_datetime(entry)
@@ -691,8 +716,11 @@ def fetch_feed(source: str, url: str, category: str = '') -> list:
                 continue
             fresh_cnt += 1
             # 判定はタイトルのみ（要約には関連記事の定型文が混ざり誤爆するため）
-            if kw_re and not kw_re.search(entry.get('title', '')):
-                continue   # キーワード絞り込みフィード：カテゴリ外の記事は採用しない
+            if kw_re:
+                t = entry.get('title', '')
+                ex_re = _KEYWORD_EXCLUDE.get(category)
+                if not kw_re.search(t) or (ex_re and ex_re.search(t)):
+                    continue   # キーワード絞り込みフィード：カテゴリ外の記事は採用しない
             dated.append((ts, entry))
         dated.sort(key=lambda x: x[0], reverse=True)
         _record_feed(category, source, url,
@@ -2618,7 +2646,8 @@ def index():
 
     # 鮮度フィルタ（表示側）：キャッシュ滞留中に72hを超えた記事を落とす。全滅なら空リスト＝「新しい記事がありません」
     now_ts = time.time()
-    news = {cat: [a for a in arts if is_fresh(a.get('ts'), now_ts)] for cat, arts in news.items()}
+    news = {cat: [{**a, 'ago': fmt_ago(a['ts'], now_ts)} for a in arts if is_fresh(a.get('ts'), now_ts)]
+            for cat, arts in news.items()}
 
     # OGP キャッシュから画像を補完（画像がない記事にバックグラウンド取得結果を適用）
     # 元の _cache は変更せず、リクエストごとにシャローコピーでマージ
@@ -2720,6 +2749,14 @@ def health():
     """ヘルスチェックエンドポイント（UptimeRobot / Render等の監視用）"""
     from flask import jsonify
     cache_age = int(time.time() - _cache_ts) if _cache_ts else -1
+    # メモリ使用量（Render 無料枠512MB の目安）。resource は Linux/Mac のみ。Windows では None
+    rss_mb = None
+    try:
+        import resource, sys as _sys
+        r = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        rss_mb = round(r / (1024 * 1024 if _sys.platform == 'darwin' else 1024), 1)   # Linux は KB, Mac は bytes
+    except Exception:
+        pass
     feeds = dict(sorted(_feed_status.items()))
     unhealthy = {k: v['state'] for k, v in feeds.items() if v['state'] != 'ok'}
     return jsonify({
@@ -2727,6 +2764,7 @@ def health():
         'cache_age_sec': cache_age,
         'cache_valid': cache_age >= 0 and cache_age < CACHE_TTL,
         'fresh_hours': FRESH_HOURS,
+        'max_rss_mb': rss_mb,
         # フィード別の死活。state: ok / stale(更新停止) / empty(404等・0件) / error(例外)
         'feeds_total': len(feeds),
         'feeds_unhealthy': unhealthy,
