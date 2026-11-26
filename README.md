@@ -14,6 +14,7 @@
 | 機能 | 内容 |
 |------|------|
 | **ニュース集約** | 7カテゴリ（主要・経済・政治・国際・IT・社会・文化）×複数ソースをRSSで並列取得 |
+| **鮮度フィルタ** | 公開から72時間以内の記事のみ表示（取り込み側・表示側の両方）。カテゴリは公開日時の降順で、先頭が最新記事。該当記事が無いカテゴリは「新しい記事がありません」を表示 |
 | **AIによる構造分析** | Gemini 2.5 Flash が「今日を貫く潮流」「カテゴリ横断の関連性」「今後の注目点」を1APIコールで生成 |
 | **英語ソース自動翻訳** | Bloomberg・The Verge・DW News・ABC Australia の見出し／要約を自動で日本語化 |
 | **ライト／ダークモード** | ワンクリックで切替、`localStorage` で設定を保持（PC・スマホ両対応） |
@@ -48,15 +49,22 @@ Frontend : Jinja2 テンプレート / Vanilla JS / CSS変数ベースのデザ�
 
 | カテゴリ | 主なソース |
 |---------|-----------|
-| 主要 | 朝日新聞・毎日新聞・47NEWS・Yahoo!ニュース・財経新聞・NHK |
-| 経済 | 日経ビジネス・ダイヤモンドOL・東洋経済・**Bloomberg**（翻訳）・プレジデントOL・財経新聞・NHK |
-| 政治 | 財経新聞・Yahoo!政治・朝日新聞・NHK |
-| 国際 | AFP BB News・BBC Japan・**CNN.co.jp**・ニューズウィーク日本版・**DW News**（翻訳）・**ABC Australia**（翻訳）・Yahoo!国際・NHK |
-| IT・テック | ITmedia・日経クロステック・Wired JP・GIGAZINE・**The Verge**（翻訳）・**Bloomberg Tech**（翻訳）・CNET Japan・Impress |
-| 国内・社会 | Yahoo!国内・財経新聞・NHK |
-| 文化・科学 | 現代ビジネス・NHK |
+| 主要 | 朝日新聞・毎日新聞・Yahoo!ニュース・時事通信・TBS NEWS DIG・NHK |
+| 経済 | 日経ビジネス・東洋経済・**Bloomberg**（翻訳）・プレジデントOL・朝日新聞 経済・Yahoo! 経済・NHK |
+| 政治 | 朝日新聞 政治・毎日新聞・TBS・時事通信（※後者3つは総合フィードを政治キーワードで絞り込み）・NHK |
+| 国際 | BBC Japan・**CNN.co.jp**・**DW News**（翻訳）・**ABC Australia**（翻訳）・Yahoo! 国際・NHK |
+| IT・テック | ITmedia・ITmedia AI+・日経クロステック・GIGAZINE・**The Verge**（翻訳）・**Bloomberg Tech**（翻訳）・CNET Japan・Impress |
+| 国内・社会 | Yahoo! 国内・TBS・NHK |
+| 文化・科学 | 現代ビジネス・朝日新聞 文化／科学・Yahoo! 科学・sorae・NHK |
 
 **（翻訳）** の付いたソースは英語配信のため、非公式Google翻訳エンドポイントで自動的に日本語化して表示する。
+
+### 鮮度フィルタと運用上の注意
+
+- 記事は公開から **72時間以内**（`FRESH_HOURS`）のものだけを採用する。公開日時は `published_parsed` → `updated_parsed` の順で取得する（RDF/RSS1.0 系は後者にのみ日時が入る）。日時不明の記事は採用しない。
+- **NHK の RSS は 2026-08-08 から配信停止中**。再開すれば自動で復帰するよう各カテゴリ末尾に残しており、停止中は鮮度フィルタで除外される。
+- 政治は専用フィードが乏しいため、総合フィードをタイトルのキーワードで絞り込む（`app.py` の `_KEYWORD_FEEDS`）。
+- フィードURLは頻繁に変わる。追加・差し替え時は「HTTP生存」と「72時間以内の記事があるか」を必ず確認すること。
 
 ---
 
@@ -93,7 +101,7 @@ flask run
 
 | 対象 | TTL | 内容 |
 |------|-----|------|
-| RSSフィード | 30分 | `_cache` / `_cache_ts`（並列取得、`ThreadPoolExecutor(max_workers=6)`） |
+| RSSフィード | 30分 | `_cache` / `_cache_ts`（並列取得、`ThreadPoolExecutor(max_workers=6)`）。取得のたびに全入れ替えで、古い記事は持ち越さない |
 | AI生成コンテンツ | 4時間 | `_ai_batch_cache`（全AIコンテンツを1APIコールで一括生成、ディスクにも永続化） |
 | OGP画像 | プロセス存続中 | `_ogp_cache`（上限500件、FIFO） |
 | Wikipedia画像 | プロセス存続中 | `_wiki_img_cache` |
