@@ -51,7 +51,9 @@ FEEDS = {
     '経済': [
         ('日経ビジネス',   'https://business.nikkei.com/rss/sns/nb.rdf'),  # 日経系を先頭に
         ('東洋経済',       'https://toyokeizai.net/list/feed/rss'),
-        ('Bloomberg',      'https://feeds.bloomberg.com/markets/news.rss'),  # 英語・高信頼
+        ('ダイヤモンドOL', 'https://diamond.jp/list/feed/rss/dol'),       # 旧 /list/feed/rss は301で空
+        ('財経新聞',       'https://www.zaikei.co.jp/rss/main.xml'),       # 旧 .rdf は廃止。政治/社会セクションは無し・停止
+        ('Bloomberg',     'https://feeds.bloomberg.com/markets/news.rss'),  # 英語・高信頼
         ('プレジデントOL', 'https://president.jp/list/rss'),
         ('朝日新聞 経済',  'https://www.asahi.com/rss/asahi/business.rdf'),
         ('Yahoo! 経済',    'https://news.yahoo.co.jp/rss/categories/business.xml'),
