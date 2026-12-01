@@ -730,7 +730,7 @@ def fetch_feed(source: str, url: str, category: str = '') -> list:
             pub = fmt_published(entry)
             articles.append({
                 'title':     title,
-                'link':      entry.get('link', '#'),
+                'link':      safe_link(entry.get('link', '')),
                 'summary':   summary[:220] + '…' if len(summary) > 220 else summary,
                 'published': pub,
                 'ts':        ts,        # epoch秒（鮮度判定・並び替え用）
@@ -780,15 +780,39 @@ def dedupe_across_categories(result: dict) -> dict:
     return {c: out[c] for c in result}   # 元のカテゴリ順を維持
 
 
-def interleave(sources_articles: list) -> list:
-    """複数ソースをラウンドロビンで混合し、特定ソースへの偏りを解消する"""
-    result = []
-    max_len = max((len(a) for a in sources_articles), default=0)
-    for i in range(max_len):
-        for src_articles in sources_articles:
-            if i < len(src_articles):
-                result.append(src_articles[i])
-    return result
+def safe_link(link: str) -> str:
+    """http(s) 以外のスキーム（javascript: / data: など）のリンクは '#' に置き換える。
+    RSS は外部データなので、href や window.open に渡す前にここで無害化する。"""
+    link = (link or '').strip()
+    try:
+        scheme = urllib.parse.urlsplit(link).scheme.lower()
+    except ValueError:
+        return '#'
+    return link if scheme in ('http', 'https') else '#'
+
+
+# 各カテゴリの上位 DIVERSE_TOP_N 件では、同一ソースを DIVERSE_PER_SOURCE 件までに抑える
+DIVERSE_TOP_N      = 7   # 画面に出す件数（主要5・文化6・その他7）の最大値
+DIVERSE_PER_SOURCE = 2
+
+
+def diversify(articles: list, top_n: int = DIVERSE_TOP_N, per_source: int = DIVERSE_PER_SOURCE) -> list:
+    """公開日時の降順を保ちつつ、上位 top_n 件の同一ソースを per_source 件までに制限する。
+    先頭（最新記事）は必ずそのまま。上限超過分は後ろに回す（捨てない）。
+    該当ソースしか残っていない場合は上限を超えても詰める（空きを作らない）。
+    """
+    top, rest, count = [], [], {}
+    for a in articles:
+        src = a.get('source', '')
+        if len(top) < top_n and count.get(src, 0) < per_source:
+            top.append(a)
+            count[src] = count.get(src, 0) + 1
+        else:
+            rest.append(a)
+    # 他ソースが足りず top が埋まらなかった場合は、新しい順に補充
+    while len(top) < top_n and rest:
+        top.append(rest.pop(0))
+    return top + rest
 
 
 def get_all_news() -> dict:
@@ -819,16 +843,15 @@ def get_all_news() -> dict:
                 print(f'[WARN] {src} 並列取得例外: {e}')
                 raw_results[(cat, src)] = []
 
-    # カテゴリごとにインターリーブして整形
+    # カテゴリごとに公開日時の降順で整形（先頭＝最新記事）
     result = {}
     for category, sources in FEEDS.items():
-        per_source = [raw_results.get((category, src), []) for src, _ in sources]
-        # 各ソースは新しい順。カテゴリ全体も公開日時の降順にし、先頭＝最新記事にする
-        merged = interleave(per_source)
+        merged = [a for src, _ in sources for a in raw_results.get((category, src), [])]
         merged.sort(key=lambda a: a.get('ts') or 0, reverse=True)
         result[category] = merged
 
     result = dedupe_across_categories(result)   # カテゴリ横断の同一記事を除去
+    result = {c: diversify(arts) for c, arts in result.items()}   # 上位の同一ソース偏りを抑制
     _cache = result
     _cache_ts = time.time()
     # RSSに画像がない記事の og:image をバックグラウンドで非同期取得（ページ表示をブロックしない）

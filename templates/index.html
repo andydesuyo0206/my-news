@@ -837,7 +837,7 @@
         {% if news_overview.highlights %}
           <div class="overview-grid">
             {% for item in news_overview.highlights %}
-              <div class="ov-card" onclick="window.open('{{ item.article.link }}','_blank')">
+              <div class="ov-card" data-href="{{ item.article.link }}">
                 <div class="ov-card-cat" style="color:{{ item.color }}">{{ item.emoji }} {{ item.category }}</div>
                 <div class="ov-card-title">{{ item.article.title }}</div>
                 <div class="ov-card-src">{{ item.article.source }}</div>
@@ -858,7 +858,7 @@
         <section id="shuyo" class="ns" style="--cat:#1e4d8c;">
           <div class="ns-hd"><span>🗞</span><h2 class="ns-hd-title">主要ニュース</h2></div>
           {% for art in main_arts[:5] %}
-            <div class="art" onclick="window.open('{{ art.link }}','_blank')">
+            <div class="art" data-href="{{ art.link }}">
               <div class="art-body">
                 <div class="art-title">{{ art.title }}</div>
                 {% if art.summary %}<div class="art-summary">{{ art.summary }}</div>{% endif %}
@@ -878,7 +878,7 @@
       <section id="keizai" class="ns" style="--cat:#d97706">
         <div class="ns-hd"><span>💹</span><h2 class="ns-hd-title">経済</h2></div>
         {% if arts %}{% for art in arts[:7] %}
-          <div class="art" onclick="window.open('{{ art.link }}','_blank')">
+          <div class="art" data-href="{{ art.link }}">
             <div class="art-body">
               <div class="art-title">{{ art.title }}</div>
               {% if art.summary %}<div class="art-summary">{{ art.summary }}</div>{% endif %}
@@ -897,7 +897,7 @@
       <section id="seiji" class="ns" style="--cat:#7c3aed">
         <div class="ns-hd"><span>🏛</span><h2 class="ns-hd-title">政治</h2></div>
         {% if arts %}{% for art in arts[:7] %}
-          <div class="art" onclick="window.open('{{ art.link }}','_blank')">
+          <div class="art" data-href="{{ art.link }}">
             <div class="art-body">
               <div class="art-title">{{ art.title }}</div>
               {% if art.summary %}<div class="art-summary">{{ art.summary }}</div>{% endif %}
@@ -916,7 +916,7 @@
       <section id="kokusai" class="ns" style="--cat:#2563eb">
         <div class="ns-hd"><span>🌏</span><h2 class="ns-hd-title">国際</h2></div>
         {% if arts %}{% for art in arts[:7] %}
-          <div class="art" onclick="window.open('{{ art.link }}','_blank')">
+          <div class="art" data-href="{{ art.link }}">
             <div class="art-body">
               <div class="art-title">{{ art.title }}</div>
               {% if art.summary %}<div class="art-summary">{{ art.summary }}</div>{% endif %}
@@ -935,7 +935,7 @@
       <section id="it" class="ns" style="--cat:#059669">
         <div class="ns-hd"><span>💻</span><h2 class="ns-hd-title">IT・テック</h2></div>
         {% if arts %}{% for art in arts[:7] %}
-          <div class="art" onclick="window.open('{{ art.link }}','_blank')">
+          <div class="art" data-href="{{ art.link }}">
             <div class="art-body">
               <div class="art-title">{{ art.title }}</div>
               {% if art.summary %}<div class="art-summary">{{ art.summary }}</div>{% endif %}
@@ -954,7 +954,7 @@
       <section id="shakai" class="ns" style="--cat:#0891b2">
         <div class="ns-hd"><span>🏙</span><h2 class="ns-hd-title">国内・社会</h2></div>
         {% if arts %}{% for art in arts[:7] %}
-          <div class="art" onclick="window.open('{{ art.link }}','_blank')">
+          <div class="art" data-href="{{ art.link }}">
             <div class="art-body">
               <div class="art-title">{{ art.title }}</div>
               {% if art.summary %}<div class="art-summary">{{ art.summary }}</div>{% endif %}
@@ -973,7 +973,7 @@
       <section id="bunka" class="ns" style="--cat:#db2777">
         <div class="ns-hd"><span>🎭</span><h2 class="ns-hd-title">文化・科学</h2></div>
         {% if arts %}{% for art in arts[:6] %}
-          <div class="art" onclick="window.open('{{ art.link }}','_blank')">
+          <div class="art" data-href="{{ art.link }}">
             <div class="art-body">
               <div class="art-title">{{ art.title }}</div>
               {% if art.summary %}<div class="art-summary">{{ art.summary }}</div>{% endif %}
@@ -1256,8 +1256,19 @@
     });
   })();
 
-  /* ── 記事カードのアクセシビリティ（role + キーボード操作） ── */
-  document.querySelectorAll('.art[onclick], .ov-card[onclick]').forEach(card => {
+  /* ── 記事カード：クリックで記事を開く＋アクセシビリティ（role + キーボード操作） ──
+     リンクは data-href 属性で受け取り、JS の文字列に埋め込まない（RSS 由来URLによるスクリプト注入を防ぐ） */
+  function safeHref(url) {
+    try {
+      const u = new URL(url, location.href);
+      return (u.protocol === 'http:' || u.protocol === 'https:') ? u.href : null;
+    } catch { return null; }
+  }
+  document.querySelectorAll('.art[data-href], .ov-card[data-href]').forEach(card => {
+    card.addEventListener('click', () => {
+      const url = safeHref(card.dataset.href);
+      if (url) window.open(url, '_blank', 'noopener');
+    });
     card.setAttribute('role', 'button');
     card.setAttribute('tabindex', '0');
     card.addEventListener('keydown', e => {
@@ -1368,10 +1379,9 @@
     }
 
     // 既読クラス付与 + クリック時に記録
-    document.querySelectorAll('.art[onclick]').forEach(card => {
-      const m = (card.getAttribute('onclick') || '').match(/window\.open\(['"]([^'"]+)['"]/);
-      if (!m) return;
-      const url = m[1];
+    document.querySelectorAll('.art[data-href]').forEach(card => {
+      const url = card.dataset.href;
+      if (!url) return;
       if (readSet.has(url)) card.classList.add('visited');
       card.addEventListener('click', () => {
         readSet.add(url);
@@ -1393,16 +1403,12 @@
     </svg>`;
 
     // 全記事カードにシェアボタンを注入
-    document.querySelectorAll('.art[onclick]').forEach(card => {
+    document.querySelectorAll('.art[data-href]').forEach(card => {
       const meta = card.querySelector('.art-meta');
       if (!meta) return;
 
-      // onclick からリンクURL を抽出
-      const onclickVal = card.getAttribute('onclick') || '';
-      const urlMatch = onclickVal.match(/window\.open\(['"]([^'"]+)['"]/);
-      if (!urlMatch) return;
-
-      const url   = urlMatch[1];
+      const url   = card.dataset.href;
+      if (!url) return;
       const title = card.querySelector('.art-title')?.textContent?.trim() || '';
 
       const btn = document.createElement('button');
@@ -1410,7 +1416,7 @@
       btn.setAttribute('aria-label', 'シェア');
       btn.innerHTML = shareSVG;
       btn.addEventListener('click', async e => {
-        e.stopPropagation();  // カードの onclick を防ぐ
+        e.stopPropagation();  // カードのクリック（記事を開く）を防ぐ
         try {
           await navigator.share({ title, url });
         } catch (err) {

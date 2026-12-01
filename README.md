@@ -150,6 +150,8 @@ Render フリープランのコールドスタート（15分無操作でスリ�
 - 記事の相対時刻表示とNEWバッジは既存のクライアント側JSが担当（`art-time` は `YYYY/MM/DD(曜) HH:MM` 形式を厳守。テストで固定）
 - NHK フィードを移転先URLへ切替、AFP BB News（http）・Wired JP・ダイヤモンドOL（`/list/feed/rss/dol`）・財経新聞（`/rss/main.xml`）を復旧
 - 毎日新聞の OGP（403）は取得を諦めてカテゴリ別タイルで代替（`_OGP_BLOCKED_HOSTS`）
+- RSS 由来リンクの安全化：記事カードの `onclick` へのURL埋め込みを廃止して `data-href`＋JSリスナーに変更（スクリプト注入対策）。取り込み時に http(s) 以外のスキーム（`javascript:` 等）を `#` に無害化（`safe_link`）。記事は `noopener` で開く
+- カテゴリ上位のソース偏り抑制：公開日時の降順を保ちつつ、上位7件では同一ソースを2件まで（`diversify`）
 - ユニットテスト（`tests/`、`python -m unittest discover -s tests`）と GitHub Actions
 - AI要約と鮮度の整合：ハイライトは72時間フィルタ後の記事から選ばれ、キャッシュは4時間のため、古い見出しを引きずらない
 

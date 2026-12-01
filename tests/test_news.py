@@ -107,5 +107,62 @@ class FeedsConfigTest(unittest.TestCase):
             self.assertIn(key, names)
 
 
+class SafeLinkTest(unittest.TestCase):
+    def test_http_and_https_pass(self):
+        self.assertEqual(app.safe_link('https://a.jp/x'), 'https://a.jp/x')
+        self.assertEqual(app.safe_link('http://a.jp/x'), 'http://a.jp/x')
+
+    def test_dangerous_schemes_blocked(self):
+        for bad in ('javascript:alert(1)', ' JavaScript:alert(1)', 'data:text/html,x', 'vbscript:x', '', None):
+            self.assertEqual(app.safe_link(bad), '#', bad)
+
+
+class DiversifyTest(unittest.TestCase):
+    def _arts(self, sources):
+        # 先頭ほど新しい（降順ソート済み）
+        return [{'source': s, 'ts': 100 - i, 'title': f'{s}{i}'} for i, s in enumerate(sources)]
+
+    def test_caps_same_source_in_top(self):
+        arts = self._arts(['A', 'A', 'A', 'A', 'B', 'C', 'B', 'D', 'E', 'A'])
+        out = app.diversify(arts, top_n=7, per_source=2)
+        top = [a['source'] for a in out[:7]]
+        self.assertEqual(out[0]['title'], 'A0')          # 先頭＝最新は維持
+        self.assertLessEqual(top.count('A'), 2)
+        self.assertEqual(len(out), len(arts))            # 捨てない
+        ts_top = [a['ts'] for a in out[:7]]
+        self.assertEqual(ts_top, sorted(ts_top, reverse=True))   # 上位内は新しい順
+
+    def test_fills_when_only_one_source(self):
+        arts = self._arts(['A'] * 5)
+        out = app.diversify(arts, top_n=7, per_source=2)
+        self.assertEqual([a['title'] for a in out], [a['title'] for a in arts])
+
+
+class TemplateInjectionTest(unittest.TestCase):
+    """RSS 由来のリンクが JS として実行されないこと（onclick 埋め込みの撤去・スキーム無害化）"""
+
+    def setUp(self):
+        self._saved = (app._cache, app._cache_ts, app._enqueue_missing_ogp, app._prefetch_ogp)
+        app._enqueue_missing_ogp = lambda *a, **k: None   # ネットワークに出ない
+        app._prefetch_ogp = lambda *a, **k: None
+        now = time.time()
+        evil = "https://evil.example/a');alert(1);('"
+        arts = [{'title': 't', 'link': evil, 'summary': '', 'published': '2026/01/01(Thu) 00:00',
+                 'ts': now - 60, 'source': 'X', 'image': ''},
+                {'title': 'u', 'link': app.safe_link('javascript:alert(2)'), 'summary': '',
+                 'published': '2026/01/01(Thu) 00:00', 'ts': now - 120, 'source': 'Y', 'image': ''}]
+        app._cache = {c: list(arts) for c in app.FEEDS}
+        app._cache_ts = now
+
+    def tearDown(self):
+        app._cache, app._cache_ts, app._enqueue_missing_ogp, app._prefetch_ogp = self._saved
+
+    def test_no_inline_handlers_with_links(self):
+        html = app.app.test_client().get('/').get_data(as_text=True)
+        self.assertNotIn('onclick=', html)
+        self.assertNotIn('javascript:alert', html)
+        self.assertIn('data-href="https://evil.example/a&#39;);alert(1);(&#39;"', html)
+
+
 if __name__ == '__main__':
     unittest.main()
