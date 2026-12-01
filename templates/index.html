@@ -1064,7 +1064,8 @@
       <!-- 社説・論点 -->
       {% set s_pool = news.get('政治', []) + news.get('経済', []) %}
       {% if s_pool %}
-        {% set s = s_pool[0] %}
+        {# AI が論点を書いた記事そのものを表示（無ければ政治・経済の先頭） #}
+        {% set s = shasetsu_comment.article if (shasetsu_comment and shasetsu_comment.article) else s_pool[0] %}
         <div class="sc shasetsu">
           <div class="sc-hd">
             <span>✒️</span>

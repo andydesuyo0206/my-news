@@ -164,5 +164,92 @@ class TemplateInjectionTest(unittest.TestCase):
         self.assertIn('data-href="https://evil.example/a&#39;);alert(1);(&#39;"', html)
 
 
+def _news_fixture():
+    now = time.time()
+    def art(t, src, i):
+        return {'title': t, 'link': f'https://ex.jp/{src}/{i}', 'summary': t + 'の要約', 'source': src,
+                'published': '2026/12/01(Tue) 09:00', 'ts': now - i * 60, 'image': ''}
+    return {
+        '政治': [art('首相が会見', '朝日', 1), art('国会で法案審議', '毎日', 2)],
+        '経済': [art('日銀が利上げ', 'NHK経済', 3), art('円相場が急変', '東洋経済', 4)],
+        '国際': [art('米中首脳会談', 'BBC', 5)],
+        'IT・テック': [art('新型AIを発表', 'ITmedia', 6)],
+        '文化・科学': [art('新元素を発見', 'sorae', 7)],
+    }
+
+
+class AiCandidatesTest(unittest.TestCase):
+    def test_ids_and_prompt(self):
+        c = app.build_ai_candidates(_news_fixture())
+        self.assertIn('政1', c)
+        self.assertIn('文1', c)                       # 文化・科学も材料に含める
+        self.assertEqual(c['経2']['article']['title'], '円相場が急変')
+        prompt = app.build_ai_prompt('12月1日(火)', c)
+        self.assertIn('[政1] 首相が会見（朝日）', prompt)
+        self.assertIn('リストに無い情報を補ったり', prompt)   # 根拠限定ルール
+        self.assertIn('新しさや、カテゴリ内の並び順は判断基準にしない', prompt)
+
+
+class AiParseTest(unittest.TestCase):
+    def setUp(self):
+        self.c = app.build_ai_candidates(_news_fixture())
+
+    def test_maps_ids_to_articles(self):
+        raw = ('```json\n{"overview":"概観です。","shasetsu":{"id":"経1","text":"論点です。"},'
+               '"picks":[{"id":"政1","text":"a"},{"id":"国1","text":"b"},{"id":"IT1","text":"c"}]}\n```')
+        r = app.parse_ai_response(raw, self.c)
+        self.assertEqual(r['shasetsu']['article']['title'], '日銀が利上げ')
+        self.assertEqual([p['category'] for p in r['picks']], ['政治', '国際', 'IT・テック'])
+
+    def test_drops_invalid_duplicate_and_same_category(self):
+        raw = ('{"overview":"x","shasetsu":{"id":"経1","text":"t"},'
+               '"picks":[{"id":"経1","text":"同じ記事"},{"id":"ZZ9","text":"存在しない"},'
+               '{"id":"[政1]","text":"括弧付きID"},{"id":"政2","text":"同カテゴリ"},{"id":"文1","text":"ok"}]}')
+        r = app.parse_ai_response(raw, self.c)
+        self.assertEqual([p['article']['title'] for p in r['picks']], ['首相が会見', '新元素を発見'])
+
+    def test_invalid_shasetsu_id_is_none(self):
+        r = app.parse_ai_response('{"overview":"x","shasetsu":{"id":"??","text":"t"},"picks":[]}', self.c)
+        self.assertIsNone(r['shasetsu'])
+
+    def test_empty_overview_raises(self):
+        with self.assertRaises(ValueError):
+            app.parse_ai_response('{"overview":"","picks":[]}', self.c)
+
+
+class AiBatchFlowTest(unittest.TestCase):
+    """Gemini 呼び出しを差し替えて、選ばれた記事が論点・ピックに結び付くことを確認"""
+
+    def setUp(self):
+        self._saved = (app.GEMINI_KEY, app._call_claude, dict(app._ai_batch_cache), app._ai_batch_ts,
+                       app._save_ai_cache_to_disk)
+        app.GEMINI_KEY = 'test'
+        app._ai_batch_cache.clear()
+        app._ai_batch_ts = 0.0
+        app._save_ai_cache_to_disk = lambda: None
+        app._call_claude = lambda prompt, max_tokens=0: (
+            '{"overview":"概観。","shasetsu":{"id":"経1","text":"論点。"},'
+            '"picks":[{"id":"国1","text":"x"},{"id":"文1","text":"y"},{"id":"政2","text":"z"}]}')
+
+    def tearDown(self):
+        (app.GEMINI_KEY, app._call_claude, cache, app._ai_batch_ts, app._save_ai_cache_to_disk) = self._saved
+        app._ai_batch_cache.clear()
+        app._ai_batch_cache.update(cache)
+
+    def test_selected_article_is_attached(self):
+        news = _news_fixture()
+        r = app._refresh_ai_batch_locked(news, news['政治'][0])
+        self.assertEqual(r['overview']['source'], 'gemini')
+        self.assertEqual(r['shasetsu']['article']['title'], '日銀が利上げ')   # 先頭(最新)ではなくAIが選んだ記事
+        self.assertEqual([p['article']['title'] for p in r['picks']], ['米中首脳会談', '新元素を発見', '国会で法案審議'])
+
+    def test_api_failure_falls_back_with_article(self):
+        app._call_claude = lambda prompt, max_tokens=0: ''
+        news = _news_fixture()
+        r = app._refresh_ai_batch_locked(news, news['政治'][0])
+        self.assertEqual(r['overview']['source'], 'template_api_error')
+        self.assertEqual(r['shasetsu']['article']['title'], '首相が会見')
+
+
 if __name__ == '__main__':
     unittest.main()

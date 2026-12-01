@@ -39,6 +39,7 @@ def add_security_headers(resp):
 FEEDS = {
     # ※ 2026-11-26 に全URLの生存・鮮度（72h以内の記事あり）を再検証済み。
     #   NHK は旧 www3.nhk.or.jp/rss/news/ が 2026-08-08 で凍結され、www.nhk.or.jp/rss/news/ へ移転していた。
+    #   移転後の番号: 0主要 1社会 2暮らし 3科学・文化 4政治 5経済 6国際 7スポーツ（各フィードの <title> で確認）。
     #   フィード追加・差替え時は必ず生存＋鮮度テストをすること。
     '主要': [
         ('朝日新聞',      'https://www.asahi.com/rss/asahi/newsheadlines.rdf'),
@@ -57,7 +58,7 @@ FEEDS = {
         ('プレジデントOL', 'https://president.jp/list/rss'),
         ('朝日新聞 経済',  'https://www.asahi.com/rss/asahi/business.rdf'),
         ('Yahoo! 経済',    'https://news.yahoo.co.jp/rss/categories/business.xml'),
-        ('NHK経済',        'https://www.nhk.or.jp/rss/news/cat3.xml'),  # 末尾
+        ('NHK経済',        'https://www.nhk.or.jp/rss/news/cat5.xml'),  # 末尾
     ],
     '政治': [
         ('朝日新聞 政治', 'https://www.asahi.com/rss/asahi/politics.rdf'),
@@ -74,7 +75,7 @@ FEEDS = {
         ('DW News',            'https://rss.dw.com/rdf/rss-en-world'),        # 英語・独公共放送
         ('ABC Australia',      'https://www.abc.net.au/news/feed/51120/rss.xml'),  # 英語・豪公共放送
         ('Yahoo! 国際',        'https://news.yahoo.co.jp/rss/categories/world.xml'),
-        ('NHK国際',            'https://www.nhk.or.jp/rss/news/cat5.xml'),
+        ('NHK国際',            'https://www.nhk.or.jp/rss/news/cat6.xml'),
     ],
     'IT・テック': [
         ('ITmedia',       'https://rss.itmedia.co.jp/rss/2.0/news_bursts.xml'),
@@ -93,14 +94,14 @@ FEEDS = {
         ('朝日新聞 科学',  'https://www.asahi.com/rss/asahi/science.rdf'),
         ('Yahoo! 科学',    'https://news.yahoo.co.jp/rss/categories/science.xml'),
         ('sorae',          'https://sorae.info/feed'),
-        ('NHK科学',        'https://www.nhk.or.jp/rss/news/cat7.xml'),
-        ('NHK文化',        'https://www.nhk.or.jp/rss/news/cat2.xml'),
+        ('NHK科学・文化',  'https://www.nhk.or.jp/rss/news/cat3.xml'),
     ],
     '国内・社会': [
         # 注：朝日・毎日は「主要」と重複のため除外（メモリ節約）
         ('Yahoo! 国内',   'https://news.yahoo.co.jp/rss/categories/domestic.xml'),
         ('TBS 社会',      'https://newsdig.tbs.co.jp/list/feed/rss'),
         ('NHK社会',       'https://www.nhk.or.jp/rss/news/cat1.xml'),
+        ('NHK暮らし',     'https://www.nhk.or.jp/rss/news/cat2.xml'),
     ],
 }
 
@@ -172,29 +173,36 @@ def _save_ai_cache_to_disk() -> None:
 
 
 # 429 時のフォールバックチェーン：flash が枯れたら flash-lite（無料枠が別カウント・上限も大きい）
-_GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite']
+# gemini-2.5-flash は 2026-12-01 で停止し、呼び出しは gemini-3.5-flash-lite へ自動転送される（公式 deprecations）。
+# 主モデルは Stable の gemini-3.8-flash。拒否・429 時は順に下位モデルへ。
+_GEMINI_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash-lite']
+_ai_last_model: str = ''   # 直近の生成に実際に使われたモデル（/health で公開）
+_ai_last_source: str = ''  # 直近に表示した要約の出所（gemini / template_*）
 
 
 def _call_claude(prompt: str, max_tokens: int = 300) -> str:
     """Gemini REST API でテキスト生成（パッケージ不要）。失敗時は空文字。
-    ※ gemini-2.0-flash は 2026-06-01 廃止 → 2.5 系へ移行済み
-    ※ 429 時はスリープせず即 flash-lite へ切替（Webリクエストをブロックしない）
-    ※ thinkingBudget=0 で思考トークンを無効化（クォータ節約＋応答安定）
+    ※ gemini-2.5-flash は 2026-12-01 停止（3.5-flash-lite へ自動転送）→ 3.8-flash へ移行
+    ※ Gemini 3.6 以降は temperature / top_p / top_k を無視する（公式）ため送らない
+    ※ 思考設定は 3.x では thinking_level（既定 medium）。旧 thinkingBudget の可否が未確認のため指定しない
+    ※ 429・モデル拒否（400/403/404）時は次のモデルへ。全体の待ち時間は gunicorn timeout(120s) 内に収める
     """
+    global _ai_last_model
     if not GEMINI_KEY:
         print('[DEBUG] GEMINI_KEY 未設定 → テンプレート使用')
         return ''
 
     body = json.dumps({
         'contents': [{'parts': [{'text': prompt}]}],
-        'generationConfig': {
-            'maxOutputTokens': max_tokens,
-            'temperature': 0.7,
-            'thinkingConfig': {'thinkingBudget': 0},
-        },
+        'generationConfig': {'maxOutputTokens': max_tokens},
     }).encode()
 
+    deadline = time.time() + 100
     for model in _GEMINI_MODELS:
+        remain = deadline - time.time()
+        if remain < 10:
+            print('[WARN] Gemini: 時間切れのため以降のモデルを試さない')
+            break
         url = (
             'https://generativelanguage.googleapis.com/v1beta'
             f'/models/{model}:generateContent?key={GEMINI_KEY}'
@@ -205,16 +213,22 @@ def _call_claude(prompt: str, max_tokens: int = 300) -> str:
                 headers={'Content-Type': 'application/json'},
                 method='POST',
             )
-            with urllib.request.urlopen(req, timeout=20) as resp:
+            with urllib.request.urlopen(req, timeout=min(60, remain)) as resp:
                 data = json.loads(resp.read())
-                text = data['candidates'][0]['content']['parts'][0]['text'].strip()
+                # 思考モデルは parts に思考の要約（thought: true）が混ざる場合があるため本文だけを連結
+                parts = data['candidates'][0]['content']['parts']
+                text = ''.join(p.get('text', '') for p in parts if not p.get('thought')).strip()
+                if not text:
+                    print(f'[WARN] Gemini 応答が空 ({model}, finishReason={data["candidates"][0].get("finishReason")})')
+                    continue
+                _ai_last_model = model
                 print(f'[DEBUG] Gemini 生成成功 ({model}, {len(text)}文字)')
                 return text
         except urllib.error.HTTPError as e:
             body_txt = e.read().decode()
             print(f'[WARN] Gemini API HTTPError {e.code} ({model}): {body_txt[:200]}')
-            if e.code == 429:
-                continue   # 次のモデルへフォールバック
+            if e.code in (429, 400, 403, 404):
+                continue   # 枠切れ・このモデルを使えない → 次のモデルへフォールバック
             return ''
         except Exception as e:
             print(f'[WARN] Gemini API 失敗 ({model}): {type(e).__name__}: {e}')
@@ -2478,7 +2492,8 @@ def _refresh_ai_batch_locked(news: dict, s_article: dict | None) -> dict:
                 'themes': themes, 'highlights': _build_highlights(news),
                 'source': source,
             },
-            'shasetsu': {'text': _template_comment(s_text, day), 'label': 'AIによる分析'},
+            'shasetsu': {'text': _template_comment(s_text, day), 'label': 'AIによる分析',
+                         'article': s_article},
             'picks':    picks_fb,
         }
 
@@ -2487,114 +2502,37 @@ def _refresh_ai_batch_locked(news: dict, s_article: dict | None) -> dict:
         return _fallback('template_no_key')
 
     # ── プロンプト構築 ───────────────────────────────────────────────
+    # 各カテゴリの記事に ID を振って渡し、重要記事の選定は Gemini に任せる
+    # （カテゴリ先頭は「最新」であって「重要」ではないため）。
     print(f'[DEBUG] _refresh_ai_batch: GEMINI_KEY 設定済み ({len(GEMINI_KEY)}文字) → 1コールで全AI生成')
-    cat_lines: list[str] = []
-    for cat in ['主要', '経済', '政治', '国際', 'IT・テック', '国内・社会']:
-        arts = news.get(cat, [])
-        titles = [a['title'] for a in arts[:3]]
-        if titles:
-            cat_lines.append(f"【{cat}】{'／'.join(titles)}")
+    candidates = build_ai_candidates(news)
+    if not candidates:
+        return _fallback('template_no_news')
+    prompt = build_ai_prompt(date_str, candidates)
 
-    s_title   = s_article.get('title',   '')
-    s_summary = s_article.get('summary', '')[:150]
-    s_source  = s_article.get('source',  '')
-
-    pick_arts: list[dict] = []
-    seen_p: set[str] = set()
-    for cat in ['政治', '経済', 'IT・テック', '国際', '国内・社会']:
-        arts = news.get(cat, [])
-        if not arts:
-            continue
-        art = arts[0]
-        if art.get('link', '') in seen_p:
-            continue
-        seen_p.add(art.get('link', ''))
-        pick_arts.append({'cat': cat, 'title': art['title'], 'art': art})
-        if len(pick_arts) >= 3:
-            break
-
-    picks_lines = '\n'.join(f'  - [{p["cat"]}] {p["title"]}' for p in pick_arts)
-
-    # サマリーを含むより詳細なニュース情報をプロンプトに含める
-    cat_lines_detail: list[str] = []
-    for cat in ['主要', '経済', '政治', '国際', 'IT・テック', '国内・社会']:
-        arts = news.get(cat, [])
-        if not arts:
-            continue
-        art0 = arts[0]
-        lead = art0.get('summary', '')[:80]
-        rest = '／'.join(a['title'] for a in arts[1:3])
-        line = f"【{cat}】{art0['title']}"
-        if lead:
-            line += f"（{lead}…）"
-        if rest:
-            line += f"、ほか：{rest}"
-        cat_lines_detail.append(line)
-
-    prompt = (
-        f"あなたは日本の一流紙の論説デスクです。本日{date_str}の全カテゴリのニュースを俯瞰し、"
-        "「今日一日を構造的に読み解く」分析を書いてください。"
-        "以下のJSON形式のみで回答し、JSONブロック外にテキストを含めないでください。\n\n"
-        f"[本日のニュース一覧（カテゴリ別）]\n{chr(10).join(cat_lines_detail)}\n\n"
-        f"[注目記事（論点用）]\n{s_title}（{s_source}）：{s_summary}\n\n"
-        f"[AIによる視点用記事]\n{picks_lines}\n\n"
-        "指示：\n"
-        "- overview: 個々のニュースを羅列するのではなく、今日のニュース全体を『構造』として分析する。"
-        "次の3点を必ず含め、地の文でつなげて4〜6文にまとめる："
-        "①今日を貫く最大の潮流・通奏低音は何か（一言で言えば何の日か）。"
-        "②カテゴリを横断して見えてくる関連性・対立軸・因果（例：経済の動きが政治にどう波及するか）。"
-        "③読者が今後どこに注目すべきか。"
-        "固有名詞・数字を具体的に使い、俯瞰と洞察のある論説調で。敬体（です・ます）。\n"
-        "- shasetsu: 注目記事について論点・意義・今後の展望を2〜3文で。具体的かつ鋭い視点で。敬体\n"
-        "- picks: 各記事について「なぜ重要か」「どんな影響があるか」を2文で。専門的かつ平易に。敬体\n\n"
-        '{"overview":"...","shasetsu":"...","picks":['
-        '{"category":"カテゴリ","text":"2文コメント"}]}'
-    )
-
-    raw = _call_claude(prompt, max_tokens=1100)   # 構造分析overviewの長文化に対応
+    raw = _call_claude(prompt, max_tokens=AI_MAX_OUTPUT_TOKENS)
     if not raw:
         print('[WARN] _refresh_ai_batch: API失敗 → テンプレートにフォールバック')
         return _fallback('template_api_error')
 
-    # ── JSON 解析（```json ... ``` 形式にも対応） ─────────────────────
     try:
-        clean = raw.strip()
-        if '```' in clean:
-            clean = re.sub(r'```[a-z]*\n?', '', clean).replace('```', '').strip()
-        start = clean.find('{')
-        end   = clean.rfind('}')
-        if start == -1 or end == -1:
-            raise ValueError('JSONブロックが見つからない')
-        data = json.loads(clean[start:end + 1])
+        parsed = parse_ai_response(raw, candidates)
+        print(f'[DEBUG] _refresh_ai_batch: JSON解析成功 (overview:{len(parsed["overview"])}文字, '
+              f'picks:{len(parsed["picks"])}件, model:{_ai_last_model})')
 
-        overview_text = data.get('overview', '').strip()
-        shasetsu_text = data.get('shasetsu', '').strip()
-        picks_raw_lst = data.get('picks', [])
-
-        if not overview_text:
-            raise ValueError('overview が空')
-
-        print(f'[DEBUG] _refresh_ai_batch: JSON解析成功 (overview:{len(overview_text)}文字)')
-
-        picks_out: list[dict] = []
-        for i, p in enumerate(picks_raw_lst[:3]):
-            text = p.get('text', '').strip()
-            cat  = p.get('category', pick_arts[i]['cat'] if i < len(pick_arts) else '')
-            art  = pick_arts[i]['art'] if i < len(pick_arts) else {}
-            if text:
-                picks_out.append({'category': cat, 'text': text,
-                                  'label': 'AIによる分析', 'article': art})
-
+        sh = parsed['shasetsu']
         result = {
             'overview': {
-                'summary': overview_text, 'themes': themes,
+                'summary': parsed['overview'], 'themes': themes,
                 'highlights': _build_highlights(news), 'source': 'gemini',
             },
             'shasetsu': {
-                'text':  shasetsu_text or _template_comment(s_title, day),
-                'label': 'AIによる分析',
+                'text':    (sh['text'] if sh else '') or _template_comment(s_article.get('title', ''), day),
+                'label':   'AIによる分析',
+                'article': sh['article'] if sh else s_article,
             },
-            'picks': picks_out or _fallback('template_api_error')['picks'],
+            'picks': parsed['picks'] or _fallback('template_api_error')['picks'],
+            'meta':  {'model': _ai_last_model, 'generated_at': int(time.time())},
         }
         _ai_batch_cache = result
         _ai_batch_ts    = time.time()
@@ -2602,8 +2540,111 @@ def _refresh_ai_batch_locked(news: dict, s_article: dict | None) -> dict:
         return result
 
     except Exception as e:
-        print(f'[WARN] _refresh_ai_batch: JSON解析失敗 ({e}) → テンプレートにフォールバック')
+        print(f'[WARN] _refresh_ai_batch: JSON解析失敗 ({type(e).__name__}: {e}) → テンプレートにフォールバック')
         return _fallback('template_parse_error')
+
+
+# ─── AI 要約：入力の組み立て・プロンプト・応答の検証 ─────────────────────
+AI_MAX_OUTPUT_TOKENS = 8192   # 思考トークンも出力上限に数えられるため余裕を持たせる（途中切れ→解析失敗を防ぐ）
+AI_PER_CATEGORY      = 6      # 各カテゴリから渡す記事数
+AI_SUMMARY_CHARS     = 150    # 各記事の要約の文字数
+
+# カテゴリ → 記事IDの接頭辞
+_AI_CAT_CODES = {
+    '主要': '主', '政治': '政', '経済': '経', '国際': '国',
+    'IT・テック': 'IT', '国内・社会': '社', '文化・科学': '文',
+}
+
+
+def build_ai_candidates(news: dict) -> dict:
+    """AI に渡す記事を ID 付きで返す。{'政1': {'category': '政治', 'article': {...}}, ...}"""
+    out: dict = {}
+    for cat, code in _AI_CAT_CODES.items():
+        for i, a in enumerate(news.get(cat, [])[:AI_PER_CATEGORY], start=1):
+            out[f'{code}{i}'] = {'category': cat, 'article': a}
+    return out
+
+
+def build_ai_prompt(date_str: str, candidates: dict) -> str:
+    lines: list[str] = []
+    cur_cat = None
+    for aid, c in candidates.items():
+        if c['category'] != cur_cat:
+            cur_cat = c['category']
+            lines.append(f'\n【{cur_cat}】')
+        a = c['article']
+        summ = re.sub(r'\s+', ' ', a.get('summary', '')).strip()[:AI_SUMMARY_CHARS]
+        lines.append(f"[{aid}] {a.get('title', '')}（{a.get('source', '')}）" + (f"：{summ}" if summ else ''))
+    return (
+        f"あなたは日本の全国紙の論説デスクです。本日{date_str}に配信された下の記事リスト**だけ**を材料に、"
+        "読者が今日のニュースを短時間でつかめる分析を書いてください。\n\n"
+        "# 厳守するルール\n"
+        "1. 事実（数字・固有名詞・発言・日付）は、リストの見出しと要約に書かれているものだけを使う。"
+        "リストに無い情報を補ったり、記憶で補完したりしない。推測を述べるときは「〜とみられます」と明示する。\n"
+        "2. 関係の無いニュース同士を、無理に一つの潮流や因果でつながない。"
+        "実際に関連があるものだけを結びつけ、無ければ「主な動きは次の◯点です」のように並べてよい。\n"
+        "3. 重要度は「生活・政策・市場・国際関係への影響の大きさ」「同じ話題を複数の媒体が報じているか」で判断する。"
+        "新しさや、カテゴリ内の並び順は判断基準にしない。単発の事件・事故・スポーツ・芸能は、影響が大きい場合を除き選ばない。\n"
+        "4. 文体は敬体（です・ます）。誇張や煽りは使わない。\n\n"
+        "# 書くもの\n"
+        "- overview: 4〜6文。①今日の主要な動き（1〜3つ）②実際に関連がある動き同士のつながり（あれば）③今後の注目点。\n"
+        "- shasetsu: 今日最も重要な記事を1本選び、その記事ID（例: 政1）と、論点・意義・今後の展望を2〜3文。\n"
+        "- picks: shasetsu 以外から、**異なるカテゴリ**の重要記事を3本。各記事の ID と、「なぜ重要か」「どんな影響があるか」を2文。\n\n"
+        "# 出力形式\n"
+        "次の JSON だけを出力する（前後に説明やコードブロックを付けない）。ID はリストの [ ] 内の表記をそのまま使う。\n"
+        '{"overview":"...","shasetsu":{"id":"政1","text":"..."},'
+        '"picks":[{"id":"経2","text":"..."},{"id":"国1","text":"..."},{"id":"IT3","text":"..."}]}\n\n'
+        "# 本日の記事リスト"
+        + '\n'.join(lines)
+    )
+
+
+def parse_ai_response(raw: str, candidates: dict) -> dict:
+    """Gemini の応答を検証して記事に結び付ける。存在しない ID・重複・同一カテゴリの重複は捨てる。
+    戻り値: {'overview': str, 'shasetsu': {'text','article','category','id'} | None, 'picks': [...]}"""
+    clean = raw.strip()
+    if '```' in clean:
+        clean = re.sub(r'```[a-z]*\n?', '', clean).replace('```', '').strip()
+    start, end = clean.find('{'), clean.rfind('}')
+    if start == -1 or end == -1:
+        raise ValueError('JSONブロックが見つからない')
+    data = json.loads(clean[start:end + 1])
+
+    overview = (data.get('overview') or '').strip()
+    if not overview:
+        raise ValueError('overview が空')
+
+    def _norm_id(x) -> str:
+        return re.sub(r'[\s\[\]【】]', '', str(x or ''))
+
+    shasetsu = None
+    sh = data.get('shasetsu') or {}
+    if isinstance(sh, dict):
+        sid = _norm_id(sh.get('id'))
+        if sid in candidates and (sh.get('text') or '').strip():
+            c = candidates[sid]
+            shasetsu = {'text': sh['text'].strip(), 'article': c['article'],
+                        'category': c['category'], 'id': sid}
+
+    picks: list[dict] = []
+    used_ids = {shasetsu['id']} if shasetsu else set()
+    used_cats: set = set()
+    for p in data.get('picks') or []:
+        if not isinstance(p, dict):
+            continue
+        pid, text = _norm_id(p.get('id')), (p.get('text') or '').strip()
+        if pid not in candidates or pid in used_ids or not text:
+            continue
+        cat = candidates[pid]['category']
+        if cat in used_cats:
+            continue
+        used_ids.add(pid)
+        used_cats.add(cat)
+        picks.append({'category': cat, 'text': text, 'label': 'AIによる分析',
+                      'article': candidates[pid]['article']})
+        if len(picks) >= 3:
+            break
+    return {'overview': overview, 'shasetsu': shasetsu, 'picks': picks}
 
 
 def _check_wiki_exists(title: str) -> bool:
@@ -2680,6 +2721,8 @@ def index():
     s_article = s_pool[0] if s_pool else None
     # 全 AI コンテンツを 1API コールで生成（5コール→1コール、2時間キャッシュ）
     ai = _refresh_ai_batch(news, s_article)
+    global _ai_last_source
+    _ai_last_source = (ai.get('overview') or {}).get('source', '')   # /health 用：今表示中の要約の出所
     return render_template(
         'index.html',
         news=news_enriched,
@@ -2776,6 +2819,13 @@ def health():
         'cache_valid': cache_age >= 0 and cache_age < CACHE_TTL,
         'fresh_hours': FRESH_HOURS,
         'max_rss_mb': rss_mb,
+        # AI要約の状態。source が template_* ならフォールバック中（Gemini 失敗）
+        'ai': {
+            'source':       _ai_last_source or None,   # 直近の表示。template_* はフォールバック中
+            'model':        (_ai_batch_cache.get('meta') or {}).get('model'),
+            'generated_at': (_ai_batch_cache.get('meta') or {}).get('generated_at'),
+            'models_order': _GEMINI_MODELS,
+        },
         # フィード別の死活。state: ok / stale(更新停止) / empty(404等・0件) / error(例外)
         'feeds_total': len(feeds),
         'feeds_unhealthy': unhealthy,
