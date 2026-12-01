@@ -178,6 +178,16 @@ def _save_ai_cache_to_disk() -> None:
 _GEMINI_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash-lite']
 _ai_last_model: str = ''   # 直近の生成に実際に使われたモデル（/health で公開）
 _ai_last_source: str = ''  # 直近に表示した要約の出所（gemini / template_*）
+_ai_model_errors: dict = {}  # モデル → 直近の失敗理由（/health で公開。キーは含めない）
+
+
+def _gemini_error_message(body_txt: str) -> str:
+    """Gemini のエラー応答から status と message の冒頭だけを取り出す（URL のキー等は含まれない）"""
+    try:
+        err = json.loads(body_txt).get('error', {})
+        return f"{err.get('status', '')}: {err.get('message', '')}"[:160]
+    except Exception:
+        return body_txt[:160]
 
 
 def _call_claude(prompt: str, max_tokens: int = 300) -> str:
@@ -222,16 +232,20 @@ def _call_claude(prompt: str, max_tokens: int = 300) -> str:
                     print(f'[WARN] Gemini 応答が空 ({model}, finishReason={data["candidates"][0].get("finishReason")})')
                     continue
                 _ai_last_model = model
+                _ai_model_errors.pop(model, None)
                 print(f'[DEBUG] Gemini 生成成功 ({model}, {len(text)}文字)')
                 return text
         except urllib.error.HTTPError as e:
             body_txt = e.read().decode()
             print(f'[WARN] Gemini API HTTPError {e.code} ({model}): {body_txt[:200]}')
+            _ai_model_errors[model] = {'http': e.code, 'message': _gemini_error_message(body_txt),
+                                       'at': int(time.time())}
             if e.code in (429, 400, 403, 404):
                 continue   # 枠切れ・このモデルを使えない → 次のモデルへフォールバック
             return ''
         except Exception as e:
             print(f'[WARN] Gemini API 失敗 ({model}): {type(e).__name__}: {e}')
+            _ai_model_errors[model] = {'http': None, 'message': type(e).__name__, 'at': int(time.time())}
             return ''
     print('[WARN] Gemini 全モデルで 429 → テンプレートにフォールバック')
     return ''
@@ -2825,6 +2839,7 @@ def health():
             'model':        (_ai_batch_cache.get('meta') or {}).get('model'),
             'generated_at': (_ai_batch_cache.get('meta') or {}).get('generated_at'),
             'models_order': _GEMINI_MODELS,
+            'model_errors': _ai_model_errors,   # 上位モデルで失敗した理由（退避の原因調査用）
         },
         # フィード別の死活。state: ok / stale(更新停止) / empty(404等・0件) / error(例外)
         'feeds_total': len(feeds),
