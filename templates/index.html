@@ -864,7 +864,7 @@
                 {% if art.summary %}<div class="art-summary">{{ art.summary }}</div>{% endif %}
                 <div class="art-meta">
                   <span class="art-src">{{ art.source }}</span>
-                  {% if art.published %}<span class="art-time">{{ art.published }}{% if art.ago %}・{{ art.ago }}{% endif %}</span>{% endif %}
+                  {% if art.published %}<span class="art-time">{{ art.published }}</span>{% endif %}
                 </div>
               </div>
               {% if art.image %}<img class="art-thumb" src="{{ art.image }}" alt="" loading="lazy" onerror="this.outerHTML='<div class=\'art-thumb art-thumb-ph\' aria-hidden=\'true\'></div>'">{% else %}<div class="art-thumb art-thumb-ph" data-ogp="{{ art.link }}" aria-hidden="true"></div>{% endif %}
@@ -884,7 +884,7 @@
               {% if art.summary %}<div class="art-summary">{{ art.summary }}</div>{% endif %}
               <div class="art-meta">
                 <span class="art-src">{{ art.source }}</span>
-                {% if art.published %}<span class="art-time">{{ art.published }}{% if art.ago %}・{{ art.ago }}{% endif %}</span>{% endif %}
+                {% if art.published %}<span class="art-time">{{ art.published }}</span>{% endif %}
               </div>
             </div>
             {% if art.image %}<img class="art-thumb" src="{{ art.image }}" alt="" loading="lazy" onerror="this.outerHTML='<div class=\'art-thumb art-thumb-ph\' aria-hidden=\'true\'></div>'">{% else %}<div class="art-thumb art-thumb-ph" data-ogp="{{ art.link }}" aria-hidden="true"></div>{% endif %}
@@ -903,7 +903,7 @@
               {% if art.summary %}<div class="art-summary">{{ art.summary }}</div>{% endif %}
               <div class="art-meta">
                 <span class="art-src">{{ art.source }}</span>
-                {% if art.published %}<span class="art-time">{{ art.published }}{% if art.ago %}・{{ art.ago }}{% endif %}</span>{% endif %}
+                {% if art.published %}<span class="art-time">{{ art.published }}</span>{% endif %}
               </div>
             </div>
             {% if art.image %}<img class="art-thumb" src="{{ art.image }}" alt="" loading="lazy" onerror="this.outerHTML='<div class=\'art-thumb art-thumb-ph\' aria-hidden=\'true\'></div>'">{% else %}<div class="art-thumb art-thumb-ph" data-ogp="{{ art.link }}" aria-hidden="true"></div>{% endif %}
@@ -922,7 +922,7 @@
               {% if art.summary %}<div class="art-summary">{{ art.summary }}</div>{% endif %}
               <div class="art-meta">
                 <span class="art-src">{{ art.source }}</span>
-                {% if art.published %}<span class="art-time">{{ art.published }}{% if art.ago %}・{{ art.ago }}{% endif %}</span>{% endif %}
+                {% if art.published %}<span class="art-time">{{ art.published }}</span>{% endif %}
               </div>
             </div>
             {% if art.image %}<img class="art-thumb" src="{{ art.image }}" alt="" loading="lazy" onerror="this.outerHTML='<div class=\'art-thumb art-thumb-ph\' aria-hidden=\'true\'></div>'">{% else %}<div class="art-thumb art-thumb-ph" data-ogp="{{ art.link }}" aria-hidden="true"></div>{% endif %}
@@ -941,7 +941,7 @@
               {% if art.summary %}<div class="art-summary">{{ art.summary }}</div>{% endif %}
               <div class="art-meta">
                 <span class="art-src">{{ art.source }}</span>
-                {% if art.published %}<span class="art-time">{{ art.published }}{% if art.ago %}・{{ art.ago }}{% endif %}</span>{% endif %}
+                {% if art.published %}<span class="art-time">{{ art.published }}</span>{% endif %}
               </div>
             </div>
             {% if art.image %}<img class="art-thumb" src="{{ art.image }}" alt="" loading="lazy" onerror="this.outerHTML='<div class=\'art-thumb art-thumb-ph\' aria-hidden=\'true\'></div>'">{% else %}<div class="art-thumb art-thumb-ph" data-ogp="{{ art.link }}" aria-hidden="true"></div>{% endif %}
@@ -960,7 +960,7 @@
               {% if art.summary %}<div class="art-summary">{{ art.summary }}</div>{% endif %}
               <div class="art-meta">
                 <span class="art-src">{{ art.source }}</span>
-                {% if art.published %}<span class="art-time">{{ art.published }}{% if art.ago %}・{{ art.ago }}{% endif %}</span>{% endif %}
+                {% if art.published %}<span class="art-time">{{ art.published }}</span>{% endif %}
               </div>
             </div>
             {% if art.image %}<img class="art-thumb" src="{{ art.image }}" alt="" loading="lazy" onerror="this.outerHTML='<div class=\'art-thumb art-thumb-ph\' aria-hidden=\'true\'></div>'">{% else %}<div class="art-thumb art-thumb-ph" data-ogp="{{ art.link }}" aria-hidden="true"></div>{% endif %}
@@ -979,7 +979,7 @@
               {% if art.summary %}<div class="art-summary">{{ art.summary }}</div>{% endif %}
               <div class="art-meta">
                 <span class="art-src">{{ art.source }}</span>
-                {% if art.published %}<span class="art-time">{{ art.published }}{% if art.ago %}・{{ art.ago }}{% endif %}</span>{% endif %}
+                {% if art.published %}<span class="art-time">{{ art.published }}</span>{% endif %}
               </div>
             </div>
             {% if art.image %}<img class="art-thumb" src="{{ art.image }}" alt="" loading="lazy" onerror="this.outerHTML='<div class=\'art-thumb art-thumb-ph\' aria-hidden=\'true\'></div>'">{% else %}<div class="art-thumb art-thumb-ph" data-ogp="{{ art.link }}" aria-hidden="true"></div>{% endif %}
@@ -1125,7 +1125,7 @@
   <div><strong style="color:rgba(255,255,255,.5);letter-spacing:.12em;">My Daily News</strong></div>
   <div>朝日・毎日・NHK・Reuters・BBC・東洋経済 等の公開RSSを集約するパーソナル朝刊ダッシュボード</div>
   <div>各記事の著作権は配信元に帰属します。ニュースは30分ごとキャッシュ・AIコメントは2時間ごと更新。</div>
-  <div style="margin-top:8px;opacity:.5;">Powered by Flask × Gemini 2.0 Flash × Pixabay / Render.com</div>
+  <div style="margin-top:8px;opacity:.5;">Powered by Flask × Gemini 2.5 Flash × Pixabay / Render.com</div>
 </footer>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <button class="scroll-top" id="scroll-top-btn" aria-label="ページトップへ戻る">

@@ -613,20 +613,6 @@ def is_fresh(ts, now: float | None = None) -> bool:
     return -3600 <= now - ts <= FRESH_HOURS * 3600  # 未来側は時計ずれ1hまで許容
 
 
-def fmt_ago(ts, now: float | None = None) -> str:
-    """epoch秒を「たった今 / 25分前 / 3時間前 / 2日前」に変換（鮮度が一目で分かるように）"""
-    if ts is None:
-        return ''
-    sec = max(0, (time.time() if now is None else now) - ts)
-    if sec < 300:
-        return 'たった今'
-    if sec < 3600:
-        return f'{int(sec // 60)}分前'
-    if sec < 86400:
-        return f'{int(sec // 3600)}時間前'
-    return f'{int(sec // 86400)}日前'
-
-
 def fmt_published(entry) -> str:
     """feedparserエントリの公開日時を JST の 'YYYY/MM/DD(Tue) HH:MM' 形式で返す"""
     dt = entry_datetime(entry)
@@ -2648,8 +2634,8 @@ def index():
 
     # 鮮度フィルタ（表示側）：キャッシュ滞留中に72hを超えた記事を落とす。全滅なら空リスト＝「新しい記事がありません」
     now_ts = time.time()
-    news = {cat: [{**a, 'ago': fmt_ago(a['ts'], now_ts)} for a in arts if is_fresh(a.get('ts'), now_ts)]
-            for cat, arts in news.items()}
+    # 相対時刻（○分前）と NEW バッジはクライアント側 JS が art-time の日時文字列から生成する
+    news = {cat: [a for a in arts if is_fresh(a.get('ts'), now_ts)] for cat, arts in news.items()}
 
     # OGP キャッシュから画像を補完（画像がない記事にバックグラウンド取得結果を適用）
     # 元の _cache は変更せず、リクエストごとにシャローコピーでマージ

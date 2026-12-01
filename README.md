@@ -147,7 +147,7 @@ Render フリープランのコールドスタート（15分無操作でスリ�
 - フィード別の死活記録と `/health` への公開（`state`・件数・最新記事の経過時間・メモリ使用量）
 - カテゴリ横断の重複排除（リンク正規化。専門カテゴリを優先し、総合の「主要」が譲る）
 - 政治キーワード絞り込みの精度向上（タイトルのみ判定＋スポーツ・芸能語の除外）
-- 記事の相対時刻表示（「8分前」「3時間前」）
+- 記事の相対時刻表示とNEWバッジは既存のクライアント側JSが担当（`art-time` は `YYYY/MM/DD(曜) HH:MM` 形式を厳守。テストで固定）
 - NHK フィードを移転先URLへ切替、AFP BB News（http）・Wired JP・ダイヤモンドOL（`/list/feed/rss/dol`）・財経新聞（`/rss/main.xml`）を復旧
 - 毎日新聞の OGP（403）は取得を諦めてカテゴリ別タイルで代替（`_OGP_BLOCKED_HOSTS`）
 - ユニットテスト（`tests/`、`python -m unittest discover -s tests`）と GitHub Actions

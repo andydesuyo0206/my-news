@@ -51,15 +51,11 @@ class EntryDatetimeTest(unittest.TestCase):
     def test_none(self):
         self.assertIsNone(app.entry_datetime({}))
 
-
-class AgoTest(unittest.TestCase):
-    def test_labels(self):
-        now = 1_800_000_000.0
-        self.assertEqual(app.fmt_ago(now - 60, now), 'たった今')
-        self.assertEqual(app.fmt_ago(now - 25 * 60, now), '25分前')
-        self.assertEqual(app.fmt_ago(now - 3 * 3600, now), '3時間前')
-        self.assertEqual(app.fmt_ago(now - 2 * 86400, now), '2日前')
-        self.assertEqual(app.fmt_ago(None, now), '')
+    def test_format_matches_client_js(self):
+        """NEWバッジ/相対時刻の JS は art-time の文字列をこの正規表現で完全一致パースする"""
+        import re
+        e = {'updated_parsed': _tm(1_800_000_000)}
+        self.assertRegex(app.fmt_published(e), re.compile(r'^\d{4}/\d{2}/\d{2}\(\w+\) \d{2}:\d{2}$'))
 
 
 class DedupeTest(unittest.TestCase):
