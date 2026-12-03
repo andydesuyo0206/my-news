@@ -9,3 +9,7 @@ dist/
 build/
 .DS_Store
 Thumbs.db
+
+# 静的ビルドの出力・キャッシュ（dist/ は上で除外済み）
+.build-cache/
+flask_local*.log

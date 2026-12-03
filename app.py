@@ -606,7 +606,9 @@ def _env_hours(name: str, default: int) -> int:
         return default
 
 
-FRESH_HOURS = _env_hours('FRESH_HOURS', 72)   # Render の環境変数で変更可（既定72時間）
+FRESH_HOURS = _env_hours('FRESH_HOURS', 72)
+# 公開URL（og:url 用）。静的版は GitHub Pages、未設定時は従来の Render
+SITE_URL = os.environ.get('SITE_URL', 'https://my-news-yqvv.onrender.com/')   # Render の環境変数で変更可（既定72時間）
 
 # フィード別の死活記録（/health で公開）。キー: 'カテゴリ/ソース名'
 _feed_status: dict = {}
@@ -2745,6 +2747,10 @@ def index():
         now=now,
         weekday=WEEKDAY_JP[now.weekday()],
         fresh_hours=FRESH_HOURS,
+        # 静的生成（build_static.py）時は更新ボタンと /api/ogp の後追い取得を無効化する
+        static_mode=app.config.get('STATIC_MODE', False),
+        site_url=SITE_URL,
+        built_at_ms=int(time.time() * 1000),
         last_updated=(lambda d: f"{d.hour}:{d.minute:02d}")(datetime.fromtimestamp(_cache_ts, JST)) if _cache_ts else '—',
         today_event=get_today_special(),
         shasetsu_comment=ai['shasetsu'],
@@ -2780,7 +2786,7 @@ def manifest():
         "name": "My Daily News — パーソナル朝刊",
         "short_name": "My Daily",
         "description": "複数メディアのニュースをAIが整理するパーソナル朝刊ダッシュボード",
-        "start_url": "/",
+        "start_url": "./",   # 相対指定：GitHub Pages のサブパス配信でも動く
         "display": "standalone",
         "background_color": "#0a1628",
         "theme_color": "#0a1628",

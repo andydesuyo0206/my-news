@@ -125,7 +125,26 @@ Gemini 2.5 Flash の無料枠を消費しすぎないよう、全AIコンテン�
 
 ---
 
-## デプロイ（Render）
+## デプロイ（静的版：GitHub Actions + GitHub Pages）
+
+Render の無料枠（月750時間・帯域5GB）を消費しないよう、サーバー常駐をやめて静的生成で配信する。
+
+- `build_static.py` が Flask アプリを `test_client` で描画し、`dist/index.html`・`dist/health.json`・`dist/manifest.json` を書き出す
+- `.github/workflows/build-deploy.yml` が **毎時7分・37分（UTC）** にビルドし、GitHub Pages へ公開（公開リポジトリの標準ランナーは無料）
+- AI要約（4時間）・OGP画像・翻訳のキャッシュは `actions/cache` で次回ビルドへ引き継ぐ（Gemini 呼び出しは1日約6回）
+- 記事が20件未満なら公開を中止し、前回の公開版を残す
+- 静的版では「再読み込み」ボタン（最新ビルドの再表示）になり、画像はビルド時に取得済み。ビルドが3時間以上止まるとページ上部に警告を出す
+- 公開リポジトリは60日間活動がないと schedule が止まるため、`keepalive` ジョブが1日1回ワークフローを再有効化する
+- 監視は `health.json` を UptimeRobot のキーワード監視で見る（`"feeds_unhealthy": {}`）
+
+初回のみ必要な設定：
+
+1. リポジトリの Settings → Secrets and variables → Actions に `GEMINI_API_KEY`（任意で `PIXABAY_API_KEY`）を登録
+2. Settings → Pages → Source を **GitHub Actions** にする
+
+ローカルでの確認：`python build_static.py` → `python -m http.server --directory dist`
+
+## デプロイ（Render・従来版）
 
 `render.yaml` を使って自動設定される。
 

@@ -13,13 +13,13 @@
   <meta property="og:type" content="website">
   <meta property="og:title" content="My Daily News — {{ now.year }}年{{ now.month }}月{{ now.day }}日（{{ weekday }}）">
   <meta property="og:description" content="複数メディアのニュースをAIが整理するパーソナル朝刊ダッシュボード。">
-  <meta property="og:url" content="https://my-news-yqvv.onrender.com/">
+  <meta property="og:url" content="{{ site_url }}">
   <meta name="twitter:card" content="summary">
   <title>My Daily News — {{ now.year }}年{{ now.month }}月{{ now.day }}日（{{ weekday }}）</title>
   <!-- Emoji favicon（外部ファイル不要） -->
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🗞</text></svg>">
   <!-- PWA マニフェスト（ホーム画面への追加をサポート） -->
-  <link rel="manifest" href="/manifest.json">
+  <link rel="manifest" href="manifest.json">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="application-name" content="My Daily News">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -765,6 +765,18 @@
   </style>
 </head>
 <body>
+{% if static_mode %}
+<!-- 静的版：ビルドが3時間以上止まっていたら注意を出す（定期ビルドの停止に気づけるように） -->
+<div id="stale-notice" hidden style="background:#b45309;color:#fff;text-align:center;font-size:.8rem;padding:.4rem 1rem;">
+  ⚠ 自動更新が止まっています（最終更新 {{ last_updated }}）。表示中のニュースは古い可能性があります。
+</div>
+<script>
+  (function () {
+    var built = {{ built_at_ms }};
+    if (Date.now() - built > 3 * 3600 * 1000) document.getElementById('stale-notice').hidden = false;
+  })();
+</script>
+{% endif %}
 
 <!-- ══ マストヘッド ══════════════════════════════════════════════ -->
 <header class="masthead">
@@ -781,12 +793,20 @@
       </div>
       <div class="mh-right">
         <div class="mh-right-row">
+          {% if static_mode %}
+          <!-- 静的版：サーバーでの再取得はできないため、最新のビルド結果を読み直す（約30分ごとに自動更新） -->
+          <a class="btn-refresh" href="./" title="約30分ごとに自動更新されます" style="text-decoration:none">
+            <span class="btn-refresh-icon" aria-hidden="true">↻</span>
+            <span class="btn-refresh-label">再読み込み</span>
+          </a>
+          {% else %}
           <form action="/refresh" method="post" style="margin:0">
             <button class="btn-refresh" type="submit">
               <span class="btn-refresh-icon" aria-hidden="true">↻</span>
               <span class="btn-refresh-label">最新の情報に更新</span>
             </button>
           </form>
+          {% endif %}
           <button id="theme-toggle" class="btn-theme" aria-label="テーマ切り替え" title="ライト／ダーク切替">
             <span id="theme-icon">🌙</span>
           </button>
@@ -1546,7 +1566,8 @@
       // 徐々に間隔を広げて再ポーリング（2s,3s,4s… 最大約20s）
       setTimeout(() => poll(attempt + 1), 2000 + attempt * 800);
     }
-    if (pending().length) setTimeout(() => poll(0), 1500);
+    // 静的版は /api/ogp が無い（画像はビルド時に取得済み）ためポーリングしない
+    if ({{ 'false' if static_mode else 'true' }} && pending().length) setTimeout(() => poll(0), 1500);
   })();
 </script>
 </body>

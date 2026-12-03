@@ -164,6 +164,34 @@ class TemplateInjectionTest(unittest.TestCase):
         self.assertIn('data-href="https://evil.example/a&#39;);alert(1);(&#39;"', html)
 
 
+class StaticModeTest(TemplateInjectionTest):
+    """静的生成（build_static.py）用の描画：サーバー前提の機能が残っていないこと"""
+
+    def setUp(self):
+        super().setUp()
+        app.app.config['STATIC_MODE'] = True
+
+    def tearDown(self):
+        app.app.config.pop('STATIC_MODE', None)
+        super().tearDown()
+
+    def test_static_page_has_no_server_endpoints(self):
+        html = app.app.test_client().get('/').get_data(as_text=True)
+        self.assertNotIn('<form', html)                       # /refresh への POST は静的版では不可
+        self.assertIn('if (false && pending()', html)         # /api/ogp のポーリング停止
+        self.assertIn('href="manifest.json"', html)           # サブパス配信でも解決できる相対パス
+        self.assertIn('id="stale-notice"', html)              # ビルド停止の警告
+
+    def test_dynamic_page_keeps_refresh(self):
+        app.app.config['STATIC_MODE'] = False
+        html = app.app.test_client().get('/').get_data(as_text=True)
+        self.assertIn('action="/refresh"', html)
+        self.assertNotIn('id="stale-notice"', html)
+
+    def test_manifest_start_url_relative(self):
+        self.assertEqual(app.app.test_client().get('/manifest.json').get_json()['start_url'], './')
+
+
 def _news_fixture():
     now = time.time()
     def art(t, src, i):

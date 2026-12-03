@@ -1,0 +1,86 @@
+# 静的版 My Daily News：約30分ごとにビルドして GitHub Pages へ公開する
+# 公開リポジトリの標準ランナーは無料。Render（サーバー常駐）を使わずに運用するための構成。
+name: build-deploy
+
+on:
+  schedule:
+    # 毎時 7分・37分（UTC）。毎時0分は混雑で遅延しやすいためずらす
+    - cron: '7,37 * * * *'
+    # keepalive 専用（1日1回）
+    - cron: '21 3 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+  actions: write   # keepalive（ワークフローの再有効化）に必要
+
+# 同時ビルドは1本まで。走行中のデプロイは中断しない
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event.schedule != '21 3 * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      BUILD_CACHE_DIR: ${{ github.workspace }}/.build-cache
+      SITE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      # 前回ビルドの AI要約・OGP・翻訳キャッシュを復元（最新のものが restore-keys で選ばれる）
+      - uses: actions/cache/restore@v6
+        with:
+          path: .build-cache
+          key: build-cache-${{ github.run_id }}
+          restore-keys: build-cache-
+
+      - name: build static site
+        run: python build_static.py
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+
+      - uses: actions/cache/save@v6
+        if: always()
+        with:
+          path: .build-cache
+          key: build-cache-${{ github.run_id }}
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
+
+  # 公開リポジトリは60日間活動がないと schedule が自動停止される。
+  # 1日1回 API で再有効化し、停止までのカウントを起点に戻す
+  keepalive:
+    if: github.event.schedule == '21 3 * * *'
+    runs-on: ubuntu-latest
+    steps:
+      - name: re-enable this workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X PUT "repos/${{ github.repository }}/actions/workflows/build-deploy.yml/enable"
+          echo "[DEBUG] keepalive: re-enabled"
