@@ -1146,7 +1146,7 @@
   <div><strong style="color:rgba(255,255,255,.5);letter-spacing:.12em;">My Daily News</strong></div>
   <div>朝日・毎日・NHK・Reuters・BBC・東洋経済 等の公開RSSを集約するパーソナル朝刊ダッシュボード</div>
   <div>各記事の著作権は配信元に帰属します。ニュースは30分ごとキャッシュ・AIコメントは2時間ごと更新。</div>
-  <div style="margin-top:8px;opacity:.5;">Powered by Flask × Gemini 2.5 Flash × Pixabay / Render.com</div>
+  <div style="margin-top:8px;opacity:.5;">Powered by Flask × Gemini × Pixabay / {{ 'GitHub Pages' if static_mode else 'Render.com' }}</div>
 </footer>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <button class="scroll-top" id="scroll-top-btn" aria-label="ページトップへ戻る">

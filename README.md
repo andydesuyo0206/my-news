@@ -15,7 +15,7 @@
 |------|------|
 | **ニュース集約** | 7カテゴリ（主要・経済・政治・国際・IT・社会・文化）×複数ソースをRSSで並列取得 |
 | **鮮度フィルタ** | 公開から72時間以内（`FRESH_HOURS` で変更可）の記事のみ表示（取り込み側・表示側の両方）。カテゴリは公開日時の降順で、先頭が最新記事。該当記事が無いカテゴリは「新しい記事がありません」を表示 |
-| **AIによる構造分析** | Gemini 2.5 Flash が「今日を貫く潮流」「カテゴリ横断の関連性」「今後の注目点」を1APIコールで生成 |
+| **AIによる構造分析** | Gemini（3.5 Flash-Lite）が「今日を貫く潮流」「カテゴリ横断の関連性」「今後の注目点」を1APIコールで生成 |
 | **英語ソース自動翻訳** | Bloomberg・The Verge・DW News・ABC Australia の見出し／要約を自動で日本語化 |
 | **ライト／ダークモード** | ワンクリックで切替、`localStorage` で設定を保持（PC・スマホ両対応） |
 | **きょうのことば** | 経済・社会用語を1日1語解説。Wikipedia サムネイル付き |
@@ -32,7 +32,7 @@
 
 ```
 Backend  : Python 3.x / Flask 3.x
-AI       : Google Gemini 2.5 Flash（REST API、429時は flash-lite にフォールバック）
+AI       : Google Gemini 3.5 Flash-Lite（REST API、429・タイムアウト時は 2.5 Flash-Lite → 3.8 Flash にフォールバック）
 翻訳     : Google翻訳 非公式エンドポイント（APIキー不要）。429 等で失敗した分は Gemini（flash-lite）で1回にまとめて翻訳
 RSS      : feedparser（ThreadPoolExecutorで並列取得）
 画像補完  : Wikipedia REST API / Pixabay API / OGP スクレイピング（バックグラウンド + クライアント側ハイドレーション）
@@ -109,7 +109,7 @@ flask run
 | Pixabay画像 | 6時間 | `_pixabay_cache`（URLが約24hで失効するため定期再取得） |
 | 翻訳結果 | プロセス存続中 | `_trans_cache`（原文をキーに永続キャッシュ） |
 
-Gemini 2.5 Flash の無料枠を消費しすぎないよう、全AIコンテンツを1回のAPIコールに集約して4時間キャッシュし、429発生時は `gemini-2.5-flash-lite` に自動フォールバックする。
+Gemini の無料枠を消費しすぎないよう、全AIコンテンツを1回のAPIコールに集約して4時間キャッシュし、429・タイムアウト時は次のモデルへ自動フォールバックする。
 
 ---
 
@@ -172,7 +172,7 @@ Render フリープランのコールドスタート（15分無操作でスリ�
 - RSS 由来リンクの安全化：記事カードの `onclick` へのURL埋め込みを廃止して `data-href`＋JSリスナーに変更（スクリプト注入対策）。取り込み時に http(s) 以外のスキーム（`javascript:` 等）を `#` に無害化（`safe_link`）。記事は `noopener` で開く
 - カテゴリ上位のソース偏り抑制：公開日時の降順を保ちつつ、上位7件では同一ソースを2件まで（`diversify`）
 - AI要約の品質改善（2026-12）：
-  - モデルを `gemini-3.8-flash` に切替（`gemini-2.5-flash` は 2026-12-01 停止で `gemini-3.5-flash-lite` へ自動転送されるため）。拒否・429 時は `gemini-3.5-flash-lite` → `gemini-2.5-flash-lite` の順に退避。3.6 以降は temperature を無視するため送らない
+  - `gemini-2.5-flash` は 2026-12-01 停止（`gemini-3.5-flash-lite` へ自動転送）。主モデルは `gemini-3.5-flash-lite`（`gemini-3.8-flash` は無料枠で 429 が続くため）。拒否・429・タイムアウト時は `gemini-2.5-flash-lite` → `gemini-3.8-flash` の順に退避し、順序は環境変数 `GEMINI_MODELS`（カンマ区切り）で変更可。3.6 以降は temperature を無視するため送らない
   - 各カテゴリ6件（文化・科学を含む）に ID を振って要約付きで渡し、論点・ピックの記事は Gemini が重要度で選ぶ（カテゴリ先頭＝最新とは限らず重要ではないため）。存在しない ID・重複・同カテゴリ重複は破棄
   - プロンプトで事実をリスト内に限定し、無関係なニュースのこじつけを禁止
   - 論点欄は、AI がコメントした記事そのものを表示（以前はキャッシュ中のコメントと表示記事がずれることがあった）

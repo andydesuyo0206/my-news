@@ -176,8 +176,11 @@ def _save_ai_cache_to_disk() -> None:
 
 # 429 時のフォールバックチェーン：flash が枯れたら flash-lite（無料枠が別カウント・上限も大きい）
 # gemini-2.5-flash は 2026-12-01 で停止し、呼び出しは gemini-3.5-flash-lite へ自動転送される（公式 deprecations）。
-# 主モデルは Stable の gemini-3.8-flash。拒否・429 時は順に下位モデルへ。
-_GEMINI_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash-lite']
+# gemini-3.8-flash はこのプロジェクトの無料枠では 429（RESOURCE_EXHAUSTED）が続くため、
+# 実際に生成できている gemini-3.5-flash-lite を主モデルにする（2026-12-03）。拒否・429・タイムアウト時は順に次のモデルへ。
+# 環境変数 GEMINI_MODELS（カンマ区切り）でコード変更なしに順序を差し替えられる（例：枠が付いたら 3.8-flash を先頭へ）
+_GEMINI_MODELS = [m.strip() for m in os.environ.get('GEMINI_MODELS', '').split(',') if m.strip()] \
+    or ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite', 'gemini-3.8-flash']
 _ai_last_model: str = ''   # 直近の生成に実際に使われたモデル（/health で公開）
 _ai_last_source: str = ''  # 直近に表示した要約の出所（gemini / template_*）
 _ai_model_errors: dict = {}  # モデル → 直近の失敗理由（/health で公開。キーは含めない）
@@ -194,7 +197,7 @@ def _gemini_error_message(body_txt: str) -> str:
 
 def _call_claude(prompt: str, max_tokens: int = 300, models: list | None = None, record: bool = True) -> str:
     """Gemini REST API でテキスト生成（パッケージ不要）。失敗時は空文字。
-    ※ gemini-2.5-flash は 2026-12-01 停止（3.5-flash-lite へ自動転送）→ 3.8-flash へ移行
+    ※ gemini-2.5-flash は 2026-12-01 停止（3.5-flash-lite へ自動転送）。主モデルは 3.5-flash-lite（_GEMINI_MODELS 参照）
     ※ Gemini 3.6 以降は temperature / top_p / top_k を無視する（公式）ため送らない
     ※ 思考設定は 3.x では thinking_level（既定 medium）。旧 thinkingBudget の可否が未確認のため指定しない
     ※ 429・モデル拒否（400/403/404）時は次のモデルへ。全体の待ち時間は gunicorn timeout(120s) 内に収める
