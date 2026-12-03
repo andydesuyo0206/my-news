@@ -209,7 +209,9 @@ def _call_claude(prompt: str, max_tokens: int = 300, models: list | None = None,
         'generationConfig': {'maxOutputTokens': max_tokens},
     }).encode()
 
-    deadline = time.time() + 100
+    # 待ち時間：Render は gunicorn timeout(120s) 内に収める既定値。静的ビルドは環境変数で延長する
+    deadline = time.time() + _env_hours('GEMINI_DEADLINE_SEC', 100)
+    per_req  = _env_hours('GEMINI_TIMEOUT_SEC', 60)
     for model in (models or _GEMINI_MODELS):
         remain = deadline - time.time()
         if remain < 10:
@@ -225,7 +227,7 @@ def _call_claude(prompt: str, max_tokens: int = 300, models: list | None = None,
                 headers={'Content-Type': 'application/json'},
                 method='POST',
             )
-            with urllib.request.urlopen(req, timeout=min(60, remain)) as resp:
+            with urllib.request.urlopen(req, timeout=min(per_req, remain)) as resp:
                 data = json.loads(resp.read())
                 # 思考モデルは parts に思考の要約（thought: true）が混ざる場合があるため本文だけを連結
                 parts = data['candidates'][0]['content']['parts']
@@ -249,8 +251,8 @@ def _call_claude(prompt: str, max_tokens: int = 300, models: list | None = None,
         except Exception as e:
             print(f'[WARN] Gemini API 失敗 ({model}): {type(e).__name__}: {e}')
             _ai_model_errors[model] = {'http': None, 'message': type(e).__name__, 'at': int(time.time())}
-            return ''
-    print('[WARN] Gemini 全モデルで 429 → テンプレートにフォールバック')
+            continue   # タイムアウト・通信断・応答形式の異常も次のモデルで再挑戦
+    print('[WARN] Gemini 全モデルで失敗 → テンプレートにフォールバック')
     return ''
 
 

@@ -51,6 +51,9 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+          # 3.8-flash は思考込みで60秒を超えることがあるため、ビルドでは待ち時間を延長
+          GEMINI_TIMEOUT_SEC: '150'
+          GEMINI_DEADLINE_SEC: '270'
 
       - uses: actions/cache/save@v6
         if: always()

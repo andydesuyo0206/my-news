@@ -209,6 +209,32 @@ class TranslateFailureTest(unittest.TestCase):
         self.assertNotIn('zzz untranslated test line', app._trans_cache)
 
 
+class GeminiFallbackTest(unittest.TestCase):
+    """上位モデルのタイムアウトでテンプレートに落ちず、次のモデルへ退避する"""
+
+    def test_timeout_falls_back_to_next_model(self):
+        import io, urllib.request as ur
+        saved = (ur.urlopen, app.GEMINI_KEY, app._ai_last_model)
+        tried = []
+        def fake(req, timeout=None):
+            model = req.full_url.split('/models/')[1].split(':')[0]
+            tried.append(model)
+            if len(tried) == 1:
+                raise TimeoutError('The read operation timed out')
+            body = app.json.dumps({'candidates': [{'content': {'parts': [{'text': 'OK'}]}}]}).encode()
+            return io.BytesIO(body)   # BytesIO は with 文と read() に対応
+        ur.urlopen, app.GEMINI_KEY = fake, 'dummy'
+        try:
+            out = app._call_claude('p', models=['m-primary', 'm-lite'])
+        finally:
+            ur.urlopen, app.GEMINI_KEY, model_before = saved[0], saved[1], app._ai_last_model
+            app._ai_last_model = saved[2]
+            app._ai_model_errors.pop('m-primary', None)
+        self.assertEqual(out, 'OK')
+        self.assertEqual(tried, ['m-primary', 'm-lite'])
+        self.assertEqual(model_before, 'm-lite')
+
+
 class GeminiTranslateTest(unittest.TestCase):
     """Google 翻訳に失敗した英語記事を Gemini で一括翻訳する"""
 
