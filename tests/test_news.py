@@ -192,6 +192,23 @@ class StaticModeTest(TemplateInjectionTest):
         self.assertEqual(app.app.test_client().get('/manifest.json').get_json()['start_url'], './')
 
 
+class TranslateFailureTest(unittest.TestCase):
+    """翻訳失敗（429 等）を原文でキャッシュしない＝次回のビルドで再翻訳される"""
+
+    def test_failure_not_cached(self):
+        import urllib.request as ur
+        saved = (ur.urlopen, app.time.sleep)
+        def boom(*a, **k):
+            raise app.urllib.error.HTTPError('u', 429, 'Too Many Requests', {}, None)
+        ur.urlopen, app.time.sleep = boom, (lambda *_: None)
+        try:
+            out = app._translate_lines(['zzz untranslated test line'])
+        finally:
+            ur.urlopen, app.time.sleep = saved
+        self.assertEqual(out, ['zzz untranslated test line'])
+        self.assertNotIn('zzz untranslated test line', app._trans_cache)
+
+
 def _news_fixture():
     now = time.time()
     def art(t, src, i):

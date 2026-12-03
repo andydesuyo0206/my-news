@@ -58,7 +58,7 @@ def restore_caches() -> None:
     """前回ビルドの OGP・翻訳キャッシュを復元"""
     ogp = {k: v for k, v in _load_json(OGP_CACHE_FILE).items() if v}
     news_app._ogp_cache.update(ogp)
-    trans = _load_json(TRANS_CACHE_FILE)
+    trans = {k: v for k, v in _load_json(TRANS_CACHE_FILE).items() if v and v != k}
     news_app._trans_cache.update(trans)
     print(f'[DEBUG] restore_caches: ogp={len(ogp)} trans={len(trans)}')
 
@@ -67,7 +67,8 @@ def persist_caches(news: dict) -> None:
     """今回表示した記事の OGP と、翻訳キャッシュを保存（肥大化しないよう件数を絞る）"""
     links = {a.get('link') for arts in news.values() for a in arts}
     ogp = {k: v for k, v in news_app._ogp_cache.items() if v and k in links}
-    trans = dict(list(news_app._trans_cache.items())[-3000:])
+    # 原文と同じ＝未翻訳（行数不一致など）は保存せず、次回ビルドで再翻訳させる
+    trans = dict([(k, v) for k, v in news_app._trans_cache.items() if v and v != k][-3000:])
     _save_json(OGP_CACHE_FILE, ogp)
     _save_json(TRANS_CACHE_FILE, trans)
     print(f'[DEBUG] persist_caches: ogp={len(ogp)} trans={len(trans)}')

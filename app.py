@@ -9,6 +9,8 @@ import time
 import os
 import json
 import threading
+import random
+import urllib.error
 import urllib.request
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -679,8 +681,16 @@ def _translate_lines(lines: list[str]) -> list[str]:
                 f'https://translate.googleapis.com/translate_a/single?{params}',
                 headers={'User-Agent': 'Mozilla/5.0'},
             )
-            with urllib.request.urlopen(req, timeout=8) as r:
-                data = json.loads(r.read())
+            # 共有IP（GitHub Actions 等）では 429 が出やすいため、少し待って1回だけ再試行
+            for attempt in range(2):
+                try:
+                    with urllib.request.urlopen(req, timeout=8) as r:
+                        data = json.loads(r.read())
+                    break
+                except urllib.error.HTTPError as he:
+                    if he.code != 429 or attempt:
+                        raise
+                    time.sleep(2 + random.random() * 2)
             joined = ''.join(seg[0] for seg in data[0] if seg and seg[0])
             out = joined.split('\n')
             if len(out) == len(safe):
@@ -693,9 +703,8 @@ def _translate_lines(lines: list[str]) -> list[str]:
                 for orig in todo:
                     _trans_cache[orig] = orig
         except Exception as e:
+            # 失敗はキャッシュしない（原文のまま表示し、次回の取得で再翻訳する）
             print(f'[WARN] 翻訳失敗: {type(e).__name__}: {e}')
-            for orig in todo:
-                _trans_cache[orig] = orig
     return [_trans_cache.get(ln, ln) for ln in lines]
 
 
