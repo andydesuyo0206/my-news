@@ -209,6 +209,61 @@ class TranslateFailureTest(unittest.TestCase):
         self.assertNotIn('zzz untranslated test line', app._trans_cache)
 
 
+class GeminiTranslateTest(unittest.TestCase):
+    """Google 翻訳に失敗した英語記事を Gemini で一括翻訳する"""
+
+    def setUp(self):
+        self._saved = (app._call_claude, app.GEMINI_KEY)
+        app.GEMINI_KEY = 'dummy'
+        self.calls = []
+
+    def tearDown(self):
+        app._call_claude, app.GEMINI_KEY = self._saved
+        for k in ('Rates rise', 'Fed hikes rates.', 'Chips boom'):
+            app._trans_cache.pop(k, None)
+
+    def _result(self):
+        return {'経済': [{'title': 'Rates rise', 'summary': 'Fed hikes rates.', 'ts': 2, 'source': 'Bloomberg',
+                          '_needs_trans': True, '_src_name': 'Bloomberg'}],
+                'IT・テック': [{'title': 'Chips boom', 'summary': '', 'ts': 1, 'source': 'The Verge',
+                               '_needs_trans': True, '_src_name': 'The Verge'}]}
+
+    def _stub(self, reply):
+        def fake(prompt, max_tokens=300, models=None, record=True):
+            self.calls.append((models, record))
+            return reply
+        app._call_claude = fake
+
+    def test_translates_in_one_call(self):
+        self._stub('```json\n["金利上昇", "FRBが利上げ。", "半導体ブーム"]\n```')
+        r = self._result()
+        app.translate_pending_with_gemini(r)
+        self.assertEqual(len(self.calls), 1)                       # 1ビルド1コール
+        self.assertEqual(self.calls[0], (app._TRANS_GEMINI_MODELS, False))   # 軽量モデル・/health に記録しない
+        a = r['経済'][0]
+        self.assertEqual((a['title'], a['summary'], a['source']), ('金利上昇', 'FRBが利上げ。', 'Bloomberg（翻訳）'))
+        self.assertEqual(r['IT・テック'][0]['title'], '半導体ブーム')
+        self.assertNotIn('_needs_trans', a)
+        self.assertEqual(app._trans_cache['Rates rise'], '金利上昇')   # 次回ビルドへ引き継ぐ
+
+    def test_count_mismatch_keeps_original(self):
+        self._stub('["金利上昇"]')
+        r = self._result()
+        app.translate_pending_with_gemini(r)
+        a = r['経済'][0]
+        self.assertEqual((a['title'], a['source']), ('Rates rise', 'Bloomberg'))   # （翻訳）を付けない
+        self.assertNotIn('_needs_trans', a)
+        self.assertNotIn('Rates rise', app._trans_cache)
+
+    def test_no_key_no_call(self):
+        app.GEMINI_KEY = ''
+        self._stub('[]')
+        r = self._result()
+        app.translate_pending_with_gemini(r)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(r['経済'][0]['title'], 'Rates rise')
+
+
 def _news_fixture():
     now = time.time()
     def art(t, src, i):

@@ -192,7 +192,7 @@ def _gemini_error_message(body_txt: str) -> str:
         return body_txt[:160]
 
 
-def _call_claude(prompt: str, max_tokens: int = 300) -> str:
+def _call_claude(prompt: str, max_tokens: int = 300, models: list | None = None, record: bool = True) -> str:
     """Gemini REST API でテキスト生成（パッケージ不要）。失敗時は空文字。
     ※ gemini-2.5-flash は 2026-12-01 停止（3.5-flash-lite へ自動転送）→ 3.8-flash へ移行
     ※ Gemini 3.6 以降は temperature / top_p / top_k を無視する（公式）ため送らない
@@ -210,7 +210,7 @@ def _call_claude(prompt: str, max_tokens: int = 300) -> str:
     }).encode()
 
     deadline = time.time() + 100
-    for model in _GEMINI_MODELS:
+    for model in (models or _GEMINI_MODELS):
         remain = deadline - time.time()
         if remain < 10:
             print('[WARN] Gemini: 時間切れのため以降のモデルを試さない')
@@ -233,7 +233,8 @@ def _call_claude(prompt: str, max_tokens: int = 300) -> str:
                 if not text:
                     print(f'[WARN] Gemini 応答が空 ({model}, finishReason={data["candidates"][0].get("finishReason")})')
                     continue
-                _ai_last_model = model
+                if record:   # 翻訳など補助用途の呼び出しは AI 要約のモデル表示に混ぜない
+                    _ai_last_model = model
                 _ai_model_errors.pop(model, None)
                 print(f'[DEBUG] Gemini 生成成功 ({model}, {len(text)}文字)')
                 return text
@@ -783,15 +784,81 @@ def fetch_feed(source: str, url: str, category: str = '') -> list:
             payload = [a['title'] for a in articles] + [a['summary'] for a in articles]
             ja = _translate_lines(payload)
             for i, a in enumerate(articles):
-                a['title']   = ja[i] or a['title']
-                a['summary'] = ja[n + i] or a['summary']
-                a['source']  = f'{source}（翻訳）'
+                if a['title'] in _trans_cache and (not a['summary'] or a['summary'] in _trans_cache):
+                    a['title']   = ja[i] or a['title']
+                    a['summary'] = ja[n + i] or a['summary']
+                    a['source']  = f'{source}（翻訳）'
+                else:
+                    # Google 翻訳に失敗（共有IPでの 429 等）→ get_all_news で Gemini による一括翻訳に回す
+                    a['_needs_trans'] = True
+                    a['_src_name']    = source
         return articles
     except Exception as e:
         print(f'[WARN] {source} 取得失敗: {e}')
         _record_feed(category, source, url, state='error', http=None, entries=0, fresh=0,
                      error=f'{type(e).__name__}: {e}'[:120])
         return []
+
+
+# Google 翻訳の代替（GitHub Actions 等の共有IPでは 429 で拒否されるため）。
+# 1ビルド1コールにまとめ、結果は _trans_cache に入れてビルド間で使い回す（新着分だけ翻訳）。
+_TRANS_GEMINI_MODELS = ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite']   # 翻訳は軽量モデルで十分
+_TRANS_GEMINI_MAX    = 80    # 1コールで翻訳する最大行数
+
+
+def _gemini_translate(lines: list[str]) -> dict:
+    """英文のリストを Gemini で日本語化し {原文: 訳文} を返す。失敗・件数不一致は空 dict"""
+    if not lines or not GEMINI_KEY:
+        return {}
+    prompt = (
+        'あなたはニュース翻訳者です。次の JSON 配列の各要素（英語ニュースの見出しまたは要約）を、'
+        '日本語ニュースとして自然な文に翻訳してください。\n'
+        '- 固有名詞は一般的な日本語表記に。訳注や補足は付けない\n'
+        '- 出力は同じ順序・同じ要素数の JSON 文字列配列のみ（コードブロック不要）\n\n'
+        + json.dumps(lines, ensure_ascii=False)
+    )
+    raw = _call_claude(prompt, max_tokens=8192, models=_TRANS_GEMINI_MODELS, record=False)
+    if not raw:
+        return {}
+    raw = re.sub(r'^```(?:json)?\s*|\s*```$', '', raw.strip())
+    try:
+        out = json.loads(raw)
+    except ValueError as e:
+        print(f'[WARN] _gemini_translate: JSON解析失敗: {e} raw={raw[:120]!r}')
+        return {}
+    if not isinstance(out, list) or len(out) != len(lines):
+        print(f'[WARN] _gemini_translate: 件数不一致 in={len(lines)} out={len(out) if isinstance(out, list) else type(out).__name__}')
+        return {}
+    return {src: str(ja).strip() for src, ja in zip(lines, out) if isinstance(ja, str) and ja.strip()}
+
+
+def translate_pending_with_gemini(result: dict) -> None:
+    """_needs_trans の記事（Google 翻訳失敗分）を Gemini で一括翻訳して差し替える。
+    翻訳できなかった記事は原文のまま（ソース名に（翻訳）を付けない）。"""
+    pending = [a for arts in result.values() for a in arts if a.get('_needs_trans')]
+    if not pending:
+        return
+    # 新しい順に、上限行数まで（見出し＋要約で2行/記事）
+    pending.sort(key=lambda a: a.get('ts') or 0, reverse=True)
+    lines: list[str] = []
+    for a in pending:
+        for ln in (a['title'], a['summary']):
+            if ln and ln not in _trans_cache and ln not in lines and len(lines) < _TRANS_GEMINI_MAX:
+                lines.append(ln)
+    got = _gemini_translate(lines)
+    _trans_cache.update(got)
+    done = 0
+    for a in pending:
+        t, sm = a['title'], a['summary']
+        if t in _trans_cache and (not sm or sm in _trans_cache):
+            a['title']   = _trans_cache[t]
+            a['summary'] = _trans_cache.get(sm, sm)
+            a['source']  = f"{a['_src_name']}（翻訳）"
+            done += 1
+        a.pop('_needs_trans', None)
+        a.pop('_src_name', None)
+    print(f'[DEBUG] translate_pending_with_gemini: 対象={len(pending)}件 依頼={len(lines)}行 '
+          f'訳出={len(got)}行 → 翻訳済み={done}件')
 
 
 def _norm_link(link: str) -> str:
@@ -890,6 +957,7 @@ def get_all_news() -> dict:
         result[category] = merged
 
     result = dedupe_across_categories(result)   # カテゴリ横断の同一記事を除去
+    translate_pending_with_gemini(result)        # Google 翻訳に失敗した英語記事を Gemini で一括翻訳
     result = {c: diversify(arts) for c, arts in result.items()}   # 上位の同一ソース偏りを抑制
     _cache = result
     _cache_ts = time.time()

@@ -33,7 +33,7 @@
 ```
 Backend  : Python 3.x / Flask 3.x
 AI       : Google Gemini 2.5 Flash（REST API、429時は flash-lite にフォールバック）
-翻訳     : Google翻訳 非公式エンドポイント（APIキー不要）
+翻訳     : Google翻訳 非公式エンドポイント（APIキー不要）。429 等で失敗した分は Gemini（flash-lite）で1回にまとめて翻訳
 RSS      : feedparser（ThreadPoolExecutorで並列取得）
 画像補完  : Wikipedia REST API / Pixabay API / OGP スクレイピング（バックグラウンド + クライアント側ハイドレーション）
 Server   : Gunicorn / Render.com（フリープラン）
@@ -57,7 +57,7 @@ Frontend : Jinja2 テンプレート / Vanilla JS / CSS変数ベースのデザ�
 | 国内・社会 | Yahoo! 国内・TBS・NHK |
 | 文化・科学 | 現代ビジネス・朝日新聞 文化／科学・Yahoo! 科学・sorae・NHK |
 
-**（翻訳）** の付いたソースは英語配信のため、非公式Google翻訳エンドポイントで自動的に日本語化して表示する。
+**（翻訳）** の付いたソースは英語配信のため、非公式Google翻訳エンドポイントで自動的に日本語化して表示する。GitHub Actions の共有IPからは Google 翻訳が 429 で拒否されるため、失敗分は `translate_pending_with_gemini` が Gemini でまとめて翻訳する（1ビルド最大1コール・新着分のみ。結果はキャッシュでビルド間に引き継ぐ）。翻訳できなかった記事は原文のまま表示し、（翻訳）ラベルを付けない。
 
 ### 鮮度フィルタと運用上の注意
 
