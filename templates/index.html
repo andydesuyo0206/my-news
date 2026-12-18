@@ -381,6 +381,23 @@
       background: #f0ede7; border-radius: 2px; padding: 1px 6px;
     }
     .art-time { font-size: .6rem; color: var(--muted-lt); white-space: nowrap; }
+    /* 関心テーマのバッジと「あなた向け」枠 */
+    .art-int {
+      font-size: .58rem; font-weight: 700; color: #a16207; background: rgba(234,179,8,.14);
+      border-radius: 2px; padding: 1px 6px; white-space: nowrap;
+    }
+    .for-you {
+      border: 1px solid var(--border-lt); border-top: 3px solid #ca8a04; border-radius: var(--radius);
+      margin-bottom: 20px; overflow: hidden;
+    }
+    .fy-hd { font-size: .8rem; font-weight: 800; color: #a16207; padding: 10px 18px 4px; }
+    .fy-hd small { font-weight: 400; color: var(--muted); margin-left: 6px; font-size: .66rem; }
+    .for-you .fy-item { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 8px 18px; }
+    .fy-title {
+      font-size: .86rem; font-weight: 700; line-height: 1.5; flex: 1 1 60%;
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+    }
+    .fy-src { font-size: .6rem; color: var(--muted-lt); }
     /* 版の切り替え（朝刊版／最新版）と、朝刊版の「朝刊以降の速報」枠 */
     .edition-bar { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
     .ed-tab {
@@ -763,6 +780,7 @@
     html[data-theme="dark"] .art:active { background: rgba(91,156,246,.14); }
     html[data-theme="dark"] .art.visited .art-title { color: #4d6f90; }
     html[data-theme="dark"] .art-src { background: #1a2f45; color: var(--muted); }
+    html[data-theme="dark"] .art-int, html[data-theme="dark"] .fy-hd { color: #facc15; }
     html[data-theme="dark"] .ed-tab.ed-active { background: #1e4d8c; border-color: #1e4d8c; color: #fff; }
     html[data-theme="dark"] .kotoba-thumb { background: #0d2035; }
     html[data-theme="dark"] .yoraku-thumb { background: #0c2a1c; }
@@ -912,6 +930,20 @@
         {% endif %}
       </section>
 
+      {% if for_you %}
+      <!-- あなた向け：関心テーマ（interests.json）に一致した記事を最大3件。各カテゴリの並び順は変えない -->
+      <section class="for-you" aria-label="あなた向け">
+        <div class="fy-hd">★ あなた向け <small>関心テーマから {{ for_you|length }}件（各カテゴリの並びは変えていません）</small></div>
+        {% for art in for_you %}
+          <div class="fy-item art" data-href="{{ art.link }}">
+            <span class="art-int">★ {{ art.interest }}</span>
+            <span class="fy-title">{{ art.title }}</span>
+            <span class="fy-src">{{ art.source }}</span>
+          </div>
+        {% endfor %}
+      </section>
+      {% endif %}
+
       <!-- 主要ニュース一覧（overview の続き・独立セクションとして表示） -->
       {% set main_arts = news.get('主要', []) %}
       {% if not main_arts %}
@@ -928,7 +960,7 @@
                 <div class="art-title">{{ art.title }}</div>{% if art.orig_title %}<div class="art-orig" lang="en">{{ art.orig_title }}</div>{% endif %}
                 {% if art.summary %}<div class="art-summary">{{ art.summary }}</div>{% endif %}
                 <div class="art-meta">
-                  <span class="art-src">{{ art.source }}</span>
+                  <span class="art-src">{{ art.source }}</span>{% if art.interest %}<span class="art-int" title="関心テーマ">★ {{ art.interest }}</span>{% endif %}
                   {% if art.published %}<span class="art-time">{{ art.published }}</span>{% endif %}
                 </div>
                 {% if art.related %}<details class="art-rel"><summary>他{{ art.related|length }}件の関連記事</summary><ul>{% for r in art.related %}<li><a href="{{ r.link }}" target="_blank" rel="noopener">{{ r.title }}</a><span class="art-rel-src">{{ r.source }}</span></li>{% endfor %}</ul></details>{% endif %}
@@ -949,7 +981,7 @@
               <div class="art-title">{{ art.title }}</div>{% if art.orig_title %}<div class="art-orig" lang="en">{{ art.orig_title }}</div>{% endif %}
               {% if art.summary %}<div class="art-summary">{{ art.summary }}</div>{% endif %}
               <div class="art-meta">
-                <span class="art-src">{{ art.source }}</span>
+                <span class="art-src">{{ art.source }}</span>{% if art.interest %}<span class="art-int" title="関心テーマ">★ {{ art.interest }}</span>{% endif %}
                 {% if art.published %}<span class="art-time">{{ art.published }}</span>{% endif %}
               </div>
               {% if art.related %}<details class="art-rel"><summary>他{{ art.related|length }}件の関連記事</summary><ul>{% for r in art.related %}<li><a href="{{ r.link }}" target="_blank" rel="noopener">{{ r.title }}</a><span class="art-rel-src">{{ r.source }}</span></li>{% endfor %}</ul></details>{% endif %}
@@ -969,7 +1001,7 @@
               <div class="art-title">{{ art.title }}</div>{% if art.orig_title %}<div class="art-orig" lang="en">{{ art.orig_title }}</div>{% endif %}
               {% if art.summary %}<div class="art-summary">{{ art.summary }}</div>{% endif %}
               <div class="art-meta">
-                <span class="art-src">{{ art.source }}</span>
+                <span class="art-src">{{ art.source }}</span>{% if art.interest %}<span class="art-int" title="関心テーマ">★ {{ art.interest }}</span>{% endif %}
                 {% if art.published %}<span class="art-time">{{ art.published }}</span>{% endif %}
               </div>
               {% if art.related %}<details class="art-rel"><summary>他{{ art.related|length }}件の関連記事</summary><ul>{% for r in art.related %}<li><a href="{{ r.link }}" target="_blank" rel="noopener">{{ r.title }}</a><span class="art-rel-src">{{ r.source }}</span></li>{% endfor %}</ul></details>{% endif %}
@@ -989,7 +1021,7 @@
               <div class="art-title">{{ art.title }}</div>{% if art.orig_title %}<div class="art-orig" lang="en">{{ art.orig_title }}</div>{% endif %}
               {% if art.summary %}<div class="art-summary">{{ art.summary }}</div>{% endif %}
               <div class="art-meta">
-                <span class="art-src">{{ art.source }}</span>
+                <span class="art-src">{{ art.source }}</span>{% if art.interest %}<span class="art-int" title="関心テーマ">★ {{ art.interest }}</span>{% endif %}
                 {% if art.published %}<span class="art-time">{{ art.published }}</span>{% endif %}
               </div>
               {% if art.related %}<details class="art-rel"><summary>他{{ art.related|length }}件の関連記事</summary><ul>{% for r in art.related %}<li><a href="{{ r.link }}" target="_blank" rel="noopener">{{ r.title }}</a><span class="art-rel-src">{{ r.source }}</span></li>{% endfor %}</ul></details>{% endif %}
@@ -1009,7 +1041,7 @@
               <div class="art-title">{{ art.title }}</div>{% if art.orig_title %}<div class="art-orig" lang="en">{{ art.orig_title }}</div>{% endif %}
               {% if art.summary %}<div class="art-summary">{{ art.summary }}</div>{% endif %}
               <div class="art-meta">
-                <span class="art-src">{{ art.source }}</span>
+                <span class="art-src">{{ art.source }}</span>{% if art.interest %}<span class="art-int" title="関心テーマ">★ {{ art.interest }}</span>{% endif %}
                 {% if art.published %}<span class="art-time">{{ art.published }}</span>{% endif %}
               </div>
               {% if art.related %}<details class="art-rel"><summary>他{{ art.related|length }}件の関連記事</summary><ul>{% for r in art.related %}<li><a href="{{ r.link }}" target="_blank" rel="noopener">{{ r.title }}</a><span class="art-rel-src">{{ r.source }}</span></li>{% endfor %}</ul></details>{% endif %}
@@ -1029,7 +1061,7 @@
               <div class="art-title">{{ art.title }}</div>{% if art.orig_title %}<div class="art-orig" lang="en">{{ art.orig_title }}</div>{% endif %}
               {% if art.summary %}<div class="art-summary">{{ art.summary }}</div>{% endif %}
               <div class="art-meta">
-                <span class="art-src">{{ art.source }}</span>
+                <span class="art-src">{{ art.source }}</span>{% if art.interest %}<span class="art-int" title="関心テーマ">★ {{ art.interest }}</span>{% endif %}
                 {% if art.published %}<span class="art-time">{{ art.published }}</span>{% endif %}
               </div>
               {% if art.related %}<details class="art-rel"><summary>他{{ art.related|length }}件の関連記事</summary><ul>{% for r in art.related %}<li><a href="{{ r.link }}" target="_blank" rel="noopener">{{ r.title }}</a><span class="art-rel-src">{{ r.source }}</span></li>{% endfor %}</ul></details>{% endif %}
@@ -1049,7 +1081,7 @@
               <div class="art-title">{{ art.title }}</div>{% if art.orig_title %}<div class="art-orig" lang="en">{{ art.orig_title }}</div>{% endif %}
               {% if art.summary %}<div class="art-summary">{{ art.summary }}</div>{% endif %}
               <div class="art-meta">
-                <span class="art-src">{{ art.source }}</span>
+                <span class="art-src">{{ art.source }}</span>{% if art.interest %}<span class="art-int" title="関心テーマ">★ {{ art.interest }}</span>{% endif %}
                 {% if art.published %}<span class="art-time">{{ art.published }}</span>{% endif %}
               </div>
               {% if art.related %}<details class="art-rel"><summary>他{{ art.related|length }}件の関連記事</summary><ul>{% for r in art.related %}<li><a href="{{ r.link }}" target="_blank" rel="noopener">{{ r.title }}</a><span class="art-rel-src">{{ r.source }}</span></li>{% endfor %}</ul></details>{% endif %}

@@ -768,5 +768,79 @@ class MorningEditionTest(unittest.TestCase):
             self.assertNotIn('href="morning.html"', f.read())
 
 
+class InterestTest(unittest.TestCase):
+    """関心テーマのバッジと「あなた向け」枠（interests.json の実設定で判定）"""
+
+    def m(self, title, cat='国際'):
+        return app.match_interest(title, cat)
+
+    def test_matches_real_headlines(self):
+        self.assertEqual(self.m('ウクライナがクリミア橋に再攻撃、交通が遮断'), '欧州・国際')
+        self.assertEqual(self.m('今日の歴史（12月19日）(聯合ニュース)', '国際'), '歴史')
+        self.assertEqual(self.m('新海誠監督の新作アニメ映画 タイトルは「窓」', '文化・科学'), 'アニメ・音楽')
+        self.assertEqual(self.m('NHK紅白歌合戦の曲目発表　昭和の名曲も', '文化・科学'), 'アニメ・音楽')   # 上のテーマが優先
+        self.assertEqual(self.m('17日の米国株は大幅続伸、エヌビディア12%近く上昇しAI関連に買い', '経済'), '投資・経済')
+        self.assertEqual(self.m('OpenAIの報告書で判明、ヘビーユーザーが電力消費を押し上げ', 'IT・テック'), 'テクノロジー')
+
+    def test_false_positives_are_avoided(self):
+        self.assertEqual(self.m('日経平均が史上最高値', '経済'), '投資・経済')             # 「史上」で歴史にしない
+        self.assertEqual(self.m('ドル円、過去最大の値動き', '国際'), '')
+        self.assertEqual(self.m('日清オイリオ、北米と欧州に約370億円で子会社化', '経済'), '')   # 欧州は国際・政治のみ
+        self.assertEqual(self.m('イギリスの研究でわかった受精の主役', '経済'), '')
+        self.assertEqual(self.m('《りくりゅう》結婚＆紅白出演への反応', '経済'), '')        # 芸能ゴシップは除外
+        self.assertEqual(self.m('【ライブ予定】北海道で震度5強 気象庁が会見', '主要'), '')
+        self.assertEqual(self.m('AIRDO が増便', 'IT・テック'), '')                         # 英字は語単位（AIRDO≠AI）
+        self.assertEqual(self.m('(テレビ朝日系（ANN）)', '主要'), '')
+
+    def test_missing_file_disables_feature(self):
+        self.assertEqual(app.load_interests(os.path.join(tempfile.gettempdir(), 'no-such-interests.json')), [])
+
+    def _news(self, now):
+        def a(title, link, cat_interest, ts_ago=600, source='NHK'):
+            return {'title': title, 'link': link, 'source': source, 'ts': now - ts_ago, 'interest': cat_interest}
+        return {
+            '国際': [a('先頭のウクライナ記事', 'L0', '欧州・国際'), a('ウクライナ和平案', 'u1', '欧州・国際'),
+                     a('ドイツ極右政党の禁止論', 'u2', '欧州・国際'), a('無関係な記事', 'x', '')],
+            'IT・テック': [a('先頭の記事', 'L1', ''), a('国産LLMを公開　性能は2倍', 't1', 'テクノロジー'),
+                          a('2日前の半導体記事', 'old', 'テクノロジー', ts_ago=48 * 3600)],
+            '経済': [a('先頭', 'L2', ''), a('日銀が利上げ　1.5%に', 'e1', '投資・経済'),
+                     a('日経平均が反落', 'e2', '投資・経済')],
+            '文化・科学': [a('先頭', 'L3', ''), a('新作アニメ映画の公開日決定', 'c1', 'アニメ・音楽')],
+        }
+
+    def test_pick_for_you(self):
+        now = 1_000_000.0
+        out = app.pick_for_you(self._news(now), now)
+        self.assertEqual(len(out), 3)                                       # 最大3件
+        self.assertEqual(len({a['interest'] for a in out}), 3)              # 各テーマ1件まで
+        links = {a['link'] for a in out}
+        self.assertFalse(links & {'L0', 'L1', 'L2', 'L3'})                  # カテゴリ先頭（カードで表示済み）は除く
+        self.assertNotIn('old', links)                                      # 24時間より古い記事は除く
+
+    def test_order_of_categories_is_unchanged(self):
+        """フィルターバブル対策：バッジは付けても各カテゴリの並びは変えない"""
+        saved = (app._cache, app._cache_ts, app._enqueue_missing_ogp, app._prefetch_ogp)
+        try:
+            app._enqueue_missing_ogp = lambda *a, **k: None
+            app._prefetch_ogp = lambda *a, **k: None
+            now = time.time()
+            def art(t, link, ago):
+                return {'title': t, 'link': link, 'summary': '', 'published': '2026/12/19(Sat) 06:00',
+                        'ts': now - ago, 'source': 'NHK', 'image': ''}
+            app._cache = {c: [] for c in app.FEEDS}
+            app._cache['国際'] = [art('無関係な国際記事A', 'https://ex.jp/a', 60),
+                                 art('ウクライナ和平交渉が進展', 'https://ex.jp/u', 120),
+                                 art('無関係な国際記事B', 'https://ex.jp/b', 180)]
+            app._cache_ts = now
+            html = app.app.test_client().get('/').get_data(as_text=True)
+            sec = html.split('id="kokusai"')[1].split('</section>')[0]
+            self.assertLess(sec.index('記事A'), sec.index('ウクライナ和平'))
+            self.assertLess(sec.index('ウクライナ和平'), sec.index('記事B'))
+            self.assertIn('★ 欧州・国際', sec)                               # バッジ
+            self.assertIn('★ あなた向け', html)
+        finally:
+            app._cache, app._cache_ts, app._enqueue_missing_ogp, app._prefetch_ogp = saved
+
+
 if __name__ == '__main__':
     unittest.main()

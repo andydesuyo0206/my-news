@@ -1068,6 +1068,71 @@ def pick_lead(articles: list, coverage: dict, now: float, category: str = '',
     return [lead] + articles[:bi] + articles[bi + 1:], {'title': lead.get('title', '')[:60], **best}
 
 
+# ─── 個人の関心テーマ（バッジと「あなた向け」枠） ──────────────────────
+# interests.json のテーマに見出しが一致した記事に「★ テーマ名」のバッジを付け、
+# 最大3件の「あなた向け」枠を作る。フィルターバブルを避けるため、各カテゴリの並び順は変えない
+# （関心度は「あなた向け」枠の中での選定にだけ使う）。
+FOR_YOU_MAX = 3
+FOR_YOU_FRESH_HOURS = 24   # 「あなた向け」は1日以内の記事から選ぶ
+INTERESTS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'interests.json')
+
+
+def load_interests(path: str = INTERESTS_FILE) -> list:
+    """[(label, pattern, exclude|None, categories|None)] を返す。ファイルが無い・壊れている場合は空（機能を無効化）"""
+    try:
+        with open(path, encoding='utf-8') as f:
+            themes = json.load(f).get('themes', [])
+        return [(t['label'], re.compile(t['pattern']), re.compile(t['exclude']) if t.get('exclude') else None,
+                 set(t['categories']) if t.get('categories') else None)
+                for t in themes if t.get('label') and t.get('pattern')]
+    except FileNotFoundError:
+        return []
+    except Exception as e:
+        print(f'[WARN] load_interests: {path} 読み込み失敗: {type(e).__name__}: {e}')
+        return []
+
+
+_INTERESTS = load_interests()
+
+
+def match_interest(title: str, category: str = '', interests: list | None = None) -> str:
+    """見出しに一致した最初の関心テーマ名（無ければ ''）。末尾の配信元（(共同通信) 等）は判定に使わない。
+    テーマに categories があれば、そのカテゴリの記事だけを対象にする"""
+    t = _TRAILING_SRC_RE.sub('', title or '')
+    for label, pat, ex, cats in (_INTERESTS if interests is None else interests):
+        if cats and category not in cats:
+            continue
+        if pat.search(t) and not (ex and ex.search(t)):
+            return label
+    return ''
+
+
+def pick_for_you(news: dict, now: float, limit: int = FOR_YOU_MAX) -> list:
+    """関心テーマに一致した記事から、重要度（lead_score）の高い順に、各テーマ1件まで最大 limit 件。
+    各カテゴリの先頭（要約下のカードで既に出ている記事）は除き、同じ記事は重複させない"""
+    leads = {(arts[0].get('link') if arts else None) for arts in news.values()}
+    cands, seen = [], set()
+    for cat, arts in news.items():
+        for a in arts:
+            link = a.get('link')
+            if not a.get('interest') or link in leads or link in seen:
+                continue
+            if now - (a.get('ts') or 0) > FOR_YOU_FRESH_HOURS * 3600:
+                continue
+            seen.add(link)
+            cands.append((lead_score(a, a.get('coverage', 0), now, cat)['score'], a))
+    cands.sort(key=lambda x: x[0], reverse=True)
+    out, used = [], set()
+    for _sc, a in cands:
+        if a['interest'] in used:
+            continue
+        used.add(a['interest'])
+        out.append(a)
+        if len(out) >= limit:
+            break
+    return out
+
+
 def _norm_link(link: str) -> str:
     """重複判定用にURLを正規化（クエリ・フラグメント・末尾スラッシュ・http/httpsの差を無視）"""
     p = urllib.parse.urlsplit(link or '')
@@ -1188,6 +1253,8 @@ def get_all_news() -> dict:
     cov, now = coverage_counts(result), time.time()
     _lead_info = {}
     for c in list(result):
+        for a in result[c]:
+            a['coverage'] = cov.get(id(a), 0)   # 「あなた向け」枠の重要度計算でも使う
         result[c], _lead_info[c] = pick_lead(result[c], cov, now, c)
     result = {c: diversify(arts, events=event_groups(arts)) for c, arts in result.items()}
     _cache = result
@@ -3058,6 +3125,9 @@ def index():
                 ogp = _ogp_cache.get(art.get('link', ''), '')  # GILにより読み取りはスレッドセーフ
                 if ogp:
                     art = {**art, 'image': ogp}   # シャローコピー（元 dict は不変）
+            interest = match_interest(art.get('title', ''), cat)
+            if interest:
+                art = {**art, 'interest': interest}   # 関心テーマのバッジ（並び順は変えない）
             enriched.append(art)
         news_enriched[cat] = enriched
 
@@ -3095,6 +3165,7 @@ def index():
         today_event=get_today_special(),
         shasetsu_comment=ai['shasetsu'],
         news_overview=overview,
+        for_you=pick_for_you(news_enriched, time.time()),
         ai_generated_at=ai_generated_at,
         ai_is_older=ai_is_older,
         expert_picks=ai['picks'],
