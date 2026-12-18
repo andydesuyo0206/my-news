@@ -842,5 +842,29 @@ class InterestTest(unittest.TestCase):
             app._cache, app._cache_ts, app._enqueue_missing_ogp, app._prefetch_ogp = saved
 
 
+class LayoutTest(TemplateInjectionTest):
+    """表示の細部：要約の続き案内・サイドバーの順序"""
+
+    def setUp(self):
+        super().setUp()
+        now = time.time()
+        art = {'title': '長い要約の記事', 'link': 'https://ex.jp/long', 'summary': 'あ' * 200,
+               'published': '2026/12/19(Sat) 06:00', 'ts': now - 60, 'source': 'NHK', 'image': ''}
+        app._cache = {c: [art] for c in app.FEEDS}
+
+    def test_no_inline_handlers_with_links(self):   # 親クラスのテストはこのデータでは対象外
+        pass
+
+    def test_more_hint_and_sidebar_order(self):
+        html = app.app.test_client().get('/').get_data(as_text=True)
+        self.assertIn('<span class="art-more" hidden>続きは元記事で ›</span>', html)   # 切れていれば JS が表示
+        side = html.split('<aside class="sidebar">')[1].split('</aside>')[0]
+        # 朝はニュースの分析を先に：論点 → AIによる視点 → 今日の記念日 → ことば → 余白
+        idx = [side.find(k) for k in ('<!-- 社説・論点 -->', '<!-- 専門家の視点 -->', '<!-- 今日の記念日 -->',
+                                       '<!-- きょうのことば -->', '<!-- 余白コラム -->')]
+        self.assertTrue(all(i >= 0 for i in idx))
+        self.assertEqual(idx, sorted(idx))
+
+
 if __name__ == '__main__':
     unittest.main()

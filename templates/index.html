@@ -381,6 +381,8 @@
       background: #f0ede7; border-radius: 2px; padding: 1px 6px;
     }
     .art-time { font-size: .6rem; color: var(--muted-lt); white-space: nowrap; }
+    /* 要約が2行で切れているときだけ表示（カード全体のクリックで元記事が開く） */
+    .art-more { font-size: .6rem; color: var(--accent); white-space: nowrap; margin-left: auto; }
     /* 関心テーマのバッジと「あなた向け」枠 */
     .art-int {
       font-size: .58rem; font-weight: 700; color: #a16207; background: rgba(234,179,8,.14);
@@ -961,7 +963,7 @@
                 {% if art.summary %}<div class="art-summary">{{ art.summary }}</div>{% endif %}
                 <div class="art-meta">
                   <span class="art-src">{{ art.source }}</span>{% if art.interest %}<span class="art-int" title="関心テーマ">★ {{ art.interest }}</span>{% endif %}
-                  {% if art.published %}<span class="art-time">{{ art.published }}</span>{% endif %}
+                  {% if art.published %}<span class="art-time">{{ art.published }}</span>{% endif %}{% if art.summary %}<span class="art-more" hidden>続きは元記事で ›</span>{% endif %}
                 </div>
                 {% if art.related %}<details class="art-rel"><summary>他{{ art.related|length }}件の関連記事</summary><ul>{% for r in art.related %}<li><a href="{{ r.link }}" target="_blank" rel="noopener">{{ r.title }}</a><span class="art-rel-src">{{ r.source }}</span></li>{% endfor %}</ul></details>{% endif %}
               </div>
@@ -982,7 +984,7 @@
               {% if art.summary %}<div class="art-summary">{{ art.summary }}</div>{% endif %}
               <div class="art-meta">
                 <span class="art-src">{{ art.source }}</span>{% if art.interest %}<span class="art-int" title="関心テーマ">★ {{ art.interest }}</span>{% endif %}
-                {% if art.published %}<span class="art-time">{{ art.published }}</span>{% endif %}
+                {% if art.published %}<span class="art-time">{{ art.published }}</span>{% endif %}{% if art.summary %}<span class="art-more" hidden>続きは元記事で ›</span>{% endif %}
               </div>
               {% if art.related %}<details class="art-rel"><summary>他{{ art.related|length }}件の関連記事</summary><ul>{% for r in art.related %}<li><a href="{{ r.link }}" target="_blank" rel="noopener">{{ r.title }}</a><span class="art-rel-src">{{ r.source }}</span></li>{% endfor %}</ul></details>{% endif %}
             </div>
@@ -1002,7 +1004,7 @@
               {% if art.summary %}<div class="art-summary">{{ art.summary }}</div>{% endif %}
               <div class="art-meta">
                 <span class="art-src">{{ art.source }}</span>{% if art.interest %}<span class="art-int" title="関心テーマ">★ {{ art.interest }}</span>{% endif %}
-                {% if art.published %}<span class="art-time">{{ art.published }}</span>{% endif %}
+                {% if art.published %}<span class="art-time">{{ art.published }}</span>{% endif %}{% if art.summary %}<span class="art-more" hidden>続きは元記事で ›</span>{% endif %}
               </div>
               {% if art.related %}<details class="art-rel"><summary>他{{ art.related|length }}件の関連記事</summary><ul>{% for r in art.related %}<li><a href="{{ r.link }}" target="_blank" rel="noopener">{{ r.title }}</a><span class="art-rel-src">{{ r.source }}</span></li>{% endfor %}</ul></details>{% endif %}
             </div>
@@ -1022,7 +1024,7 @@
               {% if art.summary %}<div class="art-summary">{{ art.summary }}</div>{% endif %}
               <div class="art-meta">
                 <span class="art-src">{{ art.source }}</span>{% if art.interest %}<span class="art-int" title="関心テーマ">★ {{ art.interest }}</span>{% endif %}
-                {% if art.published %}<span class="art-time">{{ art.published }}</span>{% endif %}
+                {% if art.published %}<span class="art-time">{{ art.published }}</span>{% endif %}{% if art.summary %}<span class="art-more" hidden>続きは元記事で ›</span>{% endif %}
               </div>
               {% if art.related %}<details class="art-rel"><summary>他{{ art.related|length }}件の関連記事</summary><ul>{% for r in art.related %}<li><a href="{{ r.link }}" target="_blank" rel="noopener">{{ r.title }}</a><span class="art-rel-src">{{ r.source }}</span></li>{% endfor %}</ul></details>{% endif %}
             </div>
@@ -1042,7 +1044,7 @@
               {% if art.summary %}<div class="art-summary">{{ art.summary }}</div>{% endif %}
               <div class="art-meta">
                 <span class="art-src">{{ art.source }}</span>{% if art.interest %}<span class="art-int" title="関心テーマ">★ {{ art.interest }}</span>{% endif %}
-                {% if art.published %}<span class="art-time">{{ art.published }}</span>{% endif %}
+                {% if art.published %}<span class="art-time">{{ art.published }}</span>{% endif %}{% if art.summary %}<span class="art-more" hidden>続きは元記事で ›</span>{% endif %}
               </div>
               {% if art.related %}<details class="art-rel"><summary>他{{ art.related|length }}件の関連記事</summary><ul>{% for r in art.related %}<li><a href="{{ r.link }}" target="_blank" rel="noopener">{{ r.title }}</a><span class="art-rel-src">{{ r.source }}</span></li>{% endfor %}</ul></details>{% endif %}
             </div>
@@ -1062,7 +1064,7 @@
               {% if art.summary %}<div class="art-summary">{{ art.summary }}</div>{% endif %}
               <div class="art-meta">
                 <span class="art-src">{{ art.source }}</span>{% if art.interest %}<span class="art-int" title="関心テーマ">★ {{ art.interest }}</span>{% endif %}
-                {% if art.published %}<span class="art-time">{{ art.published }}</span>{% endif %}
+                {% if art.published %}<span class="art-time">{{ art.published }}</span>{% endif %}{% if art.summary %}<span class="art-more" hidden>続きは元記事で ›</span>{% endif %}
               </div>
               {% if art.related %}<details class="art-rel"><summary>他{{ art.related|length }}件の関連記事</summary><ul>{% for r in art.related %}<li><a href="{{ r.link }}" target="_blank" rel="noopener">{{ r.title }}</a><span class="art-rel-src">{{ r.source }}</span></li>{% endfor %}</ul></details>{% endif %}
             </div>
@@ -1082,7 +1084,7 @@
               {% if art.summary %}<div class="art-summary">{{ art.summary }}</div>{% endif %}
               <div class="art-meta">
                 <span class="art-src">{{ art.source }}</span>{% if art.interest %}<span class="art-int" title="関心テーマ">★ {{ art.interest }}</span>{% endif %}
-                {% if art.published %}<span class="art-time">{{ art.published }}</span>{% endif %}
+                {% if art.published %}<span class="art-time">{{ art.published }}</span>{% endif %}{% if art.summary %}<span class="art-more" hidden>続きは元記事で ›</span>{% endif %}
               </div>
               {% if art.related %}<details class="art-rel"><summary>他{{ art.related|length }}件の関連記事</summary><ul>{% for r in art.related %}<li><a href="{{ r.link }}" target="_blank" rel="noopener">{{ r.title }}</a><span class="art-rel-src">{{ r.source }}</span></li>{% endfor %}</ul></details>{% endif %}
             </div>
@@ -1095,6 +1097,63 @@
 
     <!-- 右：サイドバー（順序：今日の記念日 → きょうのことば → 余白 → 社説・論点） -->
     <aside class="sidebar">
+      {# 朝に読む順：まずニュースの分析（論点・AIによる視点）、続いて今日の記念日・ことば・余白 #}
+      <!-- 社説・論点 -->
+      {% set s_pool = news.get('政治', []) + news.get('経済', []) %}
+      {% if s_pool %}
+        {# AI が論点を書いた記事そのものを表示（無ければ政治・経済の先頭） #}
+        {% set s = shasetsu_comment.article if (shasetsu_comment and shasetsu_comment.article) else s_pool[0] %}
+        <div class="sc shasetsu">
+          <div class="sc-hd">
+            <span>✒️</span>
+            <span class="sc-title">論点</span>
+          </div>
+          <div class="shasetsu-body">
+            <div class="shasetsu-badge">◆ 本日注目の論点</div>
+            <div class="shasetsu-art"><a href="{{ s.link }}" target="_blank" rel="noopener">{{ s.title }}</a></div>
+            {% if s.summary %}
+              <div class="shasetsu-sect">
+                <div class="shasetsu-label">◆ 論点</div>
+                <div class="shasetsu-text">
+                  {{ s.summary[:100] }}{% if s.summary|length > 100 %}…<a class="shasetsu-more" href="{{ s.link }}" target="_blank" rel="noopener">続きを読む</a>{% endif %}
+                </div>
+              </div>
+            {% endif %}
+            {% if shasetsu_comment %}
+              <div class="shasetsu-sect">
+                <div class="shasetsu-label">◆ AIによる視点</div>
+                <blockquote class="shasetsu-quote">{{ shasetsu_comment.text }}</blockquote>
+              </div>
+            {% else %}
+              <div class="shasetsu-sect">
+                <div class="shasetsu-label">◆ 今後の注目点</div>
+                <div class="shasetsu-text">この問題が今後の政策・市場に与える影響を引き続き注視したい。</div>
+              </div>
+            {% endif %}
+          </div>
+        </div>
+      {% endif %}
+
+      <!-- 専門家の視点 -->
+      {% if expert_picks %}
+        <div class="sc expert-picks">
+          <div class="sc-hd">
+            <span>📣</span>
+            <span class="sc-title">AIによる視点</span>
+          </div>
+          {% for pick in expert_picks %}
+            <div class="ep-item">
+              <div class="ep-cat">{{ pick.category }}</div>
+              <div class="ep-headline">
+                <a href="{{ pick.article.link }}" target="_blank" rel="noopener">{{ pick.article.title[:45] }}{% if pick.article.title|length > 45 %}…{% endif %}</a>
+              </div>
+              <blockquote class="ep-quote">{{ pick.text }}</blockquote>
+            </div>
+          {% endfor %}
+        </div>
+      {% endif %}
+
+
 
       <!-- 今日の記念日 -->
       {% if today_event %}
@@ -1155,68 +1214,13 @@
               <a href="{{ shunshuu.article.link }}" target="_blank" rel="noopener">{{ shunshuu.article.title }}</a>
             </div>
             {% if shunshuu.article.summary %}
-              <p class="yoraku-text">{{ shunshuu.article.summary[:130] }}</p>
+              <p class="yoraku-text">{{ shunshuu.article.summary[:130] }}{% if shunshuu.article.summary|length > 130 %}…<a class="shasetsu-more" href="{{ shunshuu.article.link }}" target="_blank" rel="noopener">続きを読む</a>{% endif %}</p>
             {% endif %}
             <p class="yoraku-closer">{{ shunshuu.closer }}</p>
             {% if shunshuu.closer_attr %}
               <div class="yoraku-byline">── {{ shunshuu.closer_attr }}</div>
             {% endif %}
           </div>
-        </div>
-      {% endif %}
-
-      <!-- 社説・論点 -->
-      {% set s_pool = news.get('政治', []) + news.get('経済', []) %}
-      {% if s_pool %}
-        {# AI が論点を書いた記事そのものを表示（無ければ政治・経済の先頭） #}
-        {% set s = shasetsu_comment.article if (shasetsu_comment and shasetsu_comment.article) else s_pool[0] %}
-        <div class="sc shasetsu">
-          <div class="sc-hd">
-            <span>✒️</span>
-            <span class="sc-title">論点</span>
-          </div>
-          <div class="shasetsu-body">
-            <div class="shasetsu-badge">◆ 本日注目の論点</div>
-            <div class="shasetsu-art"><a href="{{ s.link }}" target="_blank" rel="noopener">{{ s.title }}</a></div>
-            {% if s.summary %}
-              <div class="shasetsu-sect">
-                <div class="shasetsu-label">◆ 論点</div>
-                <div class="shasetsu-text">
-                  {{ s.summary[:100] }}{% if s.summary|length > 100 %}…<a class="shasetsu-more" href="{{ s.link }}" target="_blank" rel="noopener">続きを読む</a>{% endif %}
-                </div>
-              </div>
-            {% endif %}
-            {% if shasetsu_comment %}
-              <div class="shasetsu-sect">
-                <div class="shasetsu-label">◆ AIによる視点</div>
-                <blockquote class="shasetsu-quote">{{ shasetsu_comment.text }}</blockquote>
-              </div>
-            {% else %}
-              <div class="shasetsu-sect">
-                <div class="shasetsu-label">◆ 今後の注目点</div>
-                <div class="shasetsu-text">この問題が今後の政策・市場に与える影響を引き続き注視したい。</div>
-              </div>
-            {% endif %}
-          </div>
-        </div>
-      {% endif %}
-
-      <!-- 専門家の視点 -->
-      {% if expert_picks %}
-        <div class="sc expert-picks">
-          <div class="sc-hd">
-            <span>📣</span>
-            <span class="sc-title">AIによる視点</span>
-          </div>
-          {% for pick in expert_picks %}
-            <div class="ep-item">
-              <div class="ep-cat">{{ pick.category }}</div>
-              <div class="ep-headline">
-                <a href="{{ pick.article.link }}" target="_blank" rel="noopener">{{ pick.article.title[:45] }}{% if pick.article.title|length > 45 %}…{% endif %}</a>
-              </div>
-              <blockquote class="ep-quote">{{ pick.text }}</blockquote>
-            </div>
-          {% endfor %}
         </div>
       {% endif %}
 
@@ -1382,6 +1386,17 @@
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); card.click(); }
     });
   });
+
+  /* ── 要約が2行で切れている記事に「続きは元記事で」を表示 ── */
+  function markTruncated() {
+    document.querySelectorAll('.art').forEach(card => {
+      const sm = card.querySelector('.art-summary'), more = card.querySelector('.art-more');
+      if (sm && more) more.hidden = sm.scrollHeight <= sm.clientHeight + 1;
+    });
+  }
+  markTruncated();
+  let _mtTimer;
+  window.addEventListener('resize', () => { clearTimeout(_mtTimer); _mtTimer = setTimeout(markTruncated, 200); });
 
   /* ── リフレッシュボタン：ローディング表示 ── */
   const refreshForm = document.querySelector('form[action="/refresh"]');
