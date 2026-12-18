@@ -2,10 +2,10 @@
 
 国内外の一次ソースで組む、パーソナル朝刊ダッシュボード。（旧名：朝凪）
 
-朝日・毎日・NHK・Bloomberg・The Verge など国内外のRSSフィードを集約し、AIによる構造分析・論点整理を加えたパーソナルニュースダッシュボード。Render.com のフリープランで動作する。
+朝日・毎日・NHK・Bloomberg・The Verge など国内外のRSSフィードを集約し、AIによる構造分析・論点整理を加えたパーソナルニュースダッシュボード。GitHub Actions で約30分ごとに静的生成し、GitHub Pages で無料配信している。
 
-🌐 **デモ：** https://my-news-yqvv.onrender.com
-> ※ Render フリープランのため、15分間アクセスがないとサーバーがスリープします。初回アクセスから表示まで最大30秒かかる場合があります。
+🌐 **公開URL：** https://andydesuyo0206.github.io/my-news/ （朝刊版：https://andydesuyo0206.github.io/my-news/morning.html ・ 監視用：https://andydesuyo0206.github.io/my-news/health.json）
+> ※ 2026-12 に Render（サーバー常駐）から静的配信へ移行した。旧URL（my-news-yqvv.onrender.com）は更新されないので使わないこと。
 
 ---
 
@@ -160,7 +160,7 @@ GitHub の schedule は混雑時に遅延・欠落する。実測（2026-12-04�
 
 ローカルでの確認：`python build_static.py` → `python -m http.server --directory dist`
 
-## デプロイ（Render・従来版）
+## デプロイ（Render・従来版／現在は不使用）
 
 `render.yaml` を使って自動設定される。
 
