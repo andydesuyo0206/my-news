@@ -130,7 +130,7 @@ Gemini の無料枠を消費しすぎないよう、全AIコンテンツを1回�
 Render の無料枠（月750時間・帯域5GB）を消費しないよう、サーバー常駐をやめて静的生成で配信する。
 
 - `build_static.py` が Flask アプリを `test_client` で描画し、`dist/index.html`・`dist/health.json`・`dist/manifest.json` を書き出す
-- `.github/workflows/build-deploy.yml` が **毎時7分・37分（UTC）** にビルドし、GitHub Pages へ公開（公開リポジトリの標準ランナーは無料）
+- `.github/workflows/build-deploy.yml` がビルドし、GitHub Pages へ公開（公開リポジトリの標準ランナーは無料）。起動は **cron-job.org から30分ごと**（下記）、GitHub の schedule（毎時7分・37分 UTC）は保険
 - AI要約（4時間）・OGP画像・翻訳のキャッシュは `actions/cache` で次回ビルドへ引き継ぐ（Gemini 呼び出しは1日約6回）
 - 記事が20件未満なら公開を中止し、前回の公開版を残す
 - 静的版では「再読み込み」ボタン（最新ビルドの再表示）になり、画像はビルド時に取得済み。ビルドが3時間以上止まるとページ上部に警告を出す
@@ -141,6 +141,17 @@ Render の無料枠（月750時間・帯域5GB）を消費しないよう、サ�
 
 1. リポジトリの Settings → Secrets and variables → Actions に `GEMINI_API_KEY`（任意で `PIXABAY_API_KEY`）を登録
 2. Settings → Pages → Source を **GitHub Actions** にする
+
+### 外部からの定期起動（cron-job.org）
+
+GitHub の schedule は混雑時に遅延・欠落する。実測（2026-12-04〜18）では48回/日の予定に対し実行は2〜5回/日、間隔の中央値は約7時間だったため、外部スケジューラから `workflow_dispatch` を起動する。
+
+- ジョブ：cron-job.org「my-news build」、30分ごと（Asia/Tokyo）、失敗時はメール通知
+- `POST https://api.github.com/repos/andydesuyo0206/my-news/actions/workflows/build-deploy.yml/dispatches`、本文 `{"ref":"main"}`
+- ヘッダー：`Authorization: Bearer <トークン>`・`Accept: application/vnd.github+json`・`X-GitHub-Api-Version: 2022-11-28`・`Content-Type: application/json`。成功は **204**
+- トークン：Fine-grained PAT「my-news cron」（対象 `my-news` のみ・Actions: Read and write）。**有効期限 2027-12-18**。期限前に Regenerate して cron-job.org の値を差し替える
+- API バージョン `2022-11-28` は 2028-03-10 にサポート終了予定（以降 410）。トークン更新時に新バージョンへの移行を検討する
+- 401 はトークンの誤り（`Bearer` のつづり・半角スペース・貼り付け漏れ）
 
 ローカルでの確認：`python build_static.py` → `python -m http.server --directory dist`
 
