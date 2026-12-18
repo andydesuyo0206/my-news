@@ -871,27 +871,135 @@ def translate_pending_with_gemini(result: dict) -> None:
           f'訳出={len(got)}行 → 翻訳済み={done}件')
 
 
+# ─── 見出し類似度：同一イベントの重複検出 ─────────────────────────────
+# 日本語の見出しは単語区切りが無いため、正規化した見出しを「和文は文字 bigram・英字は1語」に分けて比べる。
+# ひらがなだけの bigram（「した」「から」等）と数字だけの bigram は意味が薄いので使わない。
+# そのビルドで珍しいトークンほど重く数える（IDF 重み = log(全見出し数 / そのトークンを含む見出し数)）。
+#   title_similarity … 共通トークンの重み / 短い方の見出しの重み（0〜1）＝「ほぼ同じ見出しか」
+#   shared_tokens    … 共通トークンの数＝「同じ出来事の続報か」
+#     （IDF の合計で測ると、大きな出来事ほど続報が多くて語の重みが下がり、検出できなくなるため数で測る）
+# しきい値は 2026-12-18 の実データ（北海道の震度5強・ドゥテルテ氏罷免・ファミマ情報漏えい等）で調整：
+#   同一記事（他社の同じ記事・同じ速報）   類似度 ≥ 0.5  → 代表1件＋「他N件の関連記事」に畳む
+#   カテゴリ横断の同一記事              類似度 ≥ 0.7  → 後のカテゴリから除去（リンク一致と同じ扱い）
+#   同一イベント（地震の続報群など）       共通トークン ≥ 5 → カテゴリ上位7件では2件まで（diversify で下へ）
+#     例:「北海道で震度5強」= 北海/海道/震度/度5/5強 の5つ。無関係な組は最大4（「米国」「AI」等が共通なだけ）
+#     誤判定しても並べ替えだけで、記事は消えない
+TITLE_FOLD_SIM   = 0.5
+TITLE_CROSS_SIM  = 0.7
+EVENT_MIN_SHARED = 5
+EVENT_PER_TOP    = 2
+
+# 【速報】【ライブ】など、どのイベントにも付く定型タグ（中身が地名などのタグは残す）
+_GENERIC_TAG_RE = re.compile(r'[【\[［](?:速報|速報中|ライブ|ライブ予定|LIVE|詳報|独自|動画|解説|更新|随時更新|中継|写真特集|図解)[】\]］]')
+# 末尾の(共同通信) (BBC News) (テレビ朝日系（ANN）) など。入れ子1段まで
+_TRAILING_SRC_RE = re.compile(r'[（(](?:[^（）()]|[（(][^（）()]*[)）]){1,40}[)）]\s*$')
+_HIRA_ONLY_RE = re.compile(r'^[ぁ-ゖー]+$')
+_LATIN_WORD_RE = re.compile(r'[A-Za-z][A-Za-z0-9.]*')
+_TITLE_PUNCT_RE = re.compile(r'[\s　、。・，．,.!?！？「」『』“”"\'…:：〈〉《》―\-—／/|｜【】\[\]［］]+')
+_Z2H_DIGITS = str.maketrans('０１２３４５６７８９', '0123456789')
+
+
+def title_grams(title: str) -> frozenset:
+    """見出しを比較用トークンに分ける（英字は小文字の1語、和文は bigram。定型タグ・末尾の配信元は除く）"""
+    t = _GENERIC_TAG_RE.sub(' ', title or '')
+    t = _TRAILING_SRC_RE.sub('', t).translate(_Z2H_DIGITS)
+    out = {w.lower() for w in _LATIN_WORD_RE.findall(t)}
+    for seg in _LATIN_WORD_RE.split(t):
+        seg = _TITLE_PUNCT_RE.sub('', seg)
+        for i in range(len(seg) - 1):
+            g = seg[i:i + 2]
+            if not _HIRA_ONLY_RE.match(g) and not g.isdigit():
+                out.add(g)
+    return frozenset(out)
+
+
+def build_title_idf(result: dict) -> dict:
+    """このビルドの全見出しから bigram の IDF を作る（珍しい語ほど重い）"""
+    import math
+    sets = [title_grams(a.get('title', '')) for arts in result.values() for a in arts]
+    n = max(len(sets), 1)
+    df: dict = {}
+    for g in sets:
+        for x in g:
+            df[x] = df.get(x, 0) + 1
+    return {x: math.log(1 + n / c) for x, c in df.items()}   # 1+：少数の見出しでも全件共通の語を 0 にしない
+
+
+def title_similarity(ga: frozenset, gb: frozenset, idf: dict) -> float:
+    if not ga or not gb:
+        return 0.0
+    w = lambda gs: sum(idf.get(x, 1.0) for x in gs)
+    small = min(w(ga), w(gb))
+    return w(ga & gb) / small if small else 0.0
+
+
+def shared_tokens(ga: frozenset, gb: frozenset) -> int:
+    return len(ga & gb)
+
+
+def fold_duplicates(articles: list, idf: dict, th: float = TITLE_FOLD_SIM) -> list:
+    """同じ出来事を報じた見出し（類似度 ≥ th）を、先に出た記事（＝新しい記事）に畳む。
+    畳まれた記事は代表の 'related' に {title, link, source} で残す（捨てない）。"""
+    reps: list = []   # [(grams, article)]
+    for a in articles:
+        g = title_grams(a.get('title', ''))
+        for i, (rg, ra) in enumerate(reps):
+            if title_similarity(g, rg, idf) >= th:
+                rel = list(ra.get('related') or []) + [
+                    {'title': a.get('title', ''), 'link': a.get('link', '#'), 'source': a.get('source', '')}]
+                reps[i] = (rg, {**ra, 'related': rel})
+                break
+        else:
+            reps.append((g, a))
+    return [a for _g, a in reps]
+
+
+def event_groups(articles: list, th: int = EVENT_MIN_SHARED) -> list:
+    """各記事に同一イベントのグループ番号を振る（共通トークン ≥ th の記事が1本でもあれば同じグループ。連鎖する）"""
+    groups: list = []   # 各グループの見出しトークン集合のリスト
+    ids = []
+    for a in articles:
+        g = title_grams(a.get('title', ''))
+        gid = next((i for i, members in enumerate(groups)
+                    if any(shared_tokens(g, m) >= th for m in members)), None)
+        if gid is None:
+            groups.append([g])
+            gid = len(groups) - 1
+        else:
+            groups[gid].append(g)
+        ids.append(gid)
+    return ids
+
+
 def _norm_link(link: str) -> str:
     """重複判定用にURLを正規化（クエリ・フラグメント・末尾スラッシュ・http/httpsの差を無視）"""
     p = urllib.parse.urlsplit(link or '')
     return f'{p.netloc.lower()}{p.path.rstrip("/")}' if p.netloc else (link or '')
 
 
-def dedupe_across_categories(result: dict) -> dict:
-    """同一記事（リンク一致）が複数カテゴリに出ないよう、先に処理したカテゴリを優先して残す。
-    専門カテゴリ（政治・経済…）を先に確定し、総合の「主要」は最後に回して重複分を譲る。
+def dedupe_across_categories(result: dict, idf: dict | None = None) -> dict:
+    """同一記事（リンク一致、または見出しの類似度 ≥ TITLE_CROSS_SIM）が複数カテゴリに出ないよう、
+    先に処理したカテゴリを優先して残す。専門カテゴリ（政治・経済…）を先に確定し、総合の「主要」は最後に回す。
+    idf を省略した場合はリンク一致のみで判定する。
     """
     order = [c for c in result if c != '主要'] + (['主要'] if '主要' in result else [])
     seen: set = set()
+    kept_grams: list = []   # 前のカテゴリまでに残した見出し
     out = {}
     for cat in order:
-        kept = []
+        kept, cat_grams = [], []
         for a in result[cat]:
             key = _norm_link(a.get('link'))
             if key and key != '#' and key in seen:
                 continue
+            g = title_grams(a.get('title', '')) if idf is not None else None
+            if g and any(title_similarity(g, k, idf) >= TITLE_CROSS_SIM for k in kept_grams):
+                continue
             seen.add(key)
+            if g:
+                cat_grams.append(g)
             kept.append(a)
+        kept_grams += cat_grams
         out[cat] = kept
     return {c: out[c] for c in result}   # 元のカテゴリ順を維持
 
@@ -912,17 +1020,24 @@ DIVERSE_TOP_N      = 7   # 画面に出す件数（主要5・文化6・その他
 DIVERSE_PER_SOURCE = 2
 
 
-def diversify(articles: list, top_n: int = DIVERSE_TOP_N, per_source: int = DIVERSE_PER_SOURCE) -> list:
+def diversify(articles: list, top_n: int = DIVERSE_TOP_N, per_source: int = DIVERSE_PER_SOURCE,
+              events: list | None = None, per_event: int = EVENT_PER_TOP) -> list:
     """公開日時の降順を保ちつつ、上位 top_n 件の同一ソースを per_source 件までに制限する。
+    events（記事ごとのイベント番号。event_groups の結果）を渡すと、同一イベントも per_event 件までに制限する。
+    2つの上限は1回の選別で同時に満たす（別々に掛けると、後の並べ替えが前の上限を崩すため）。
     先頭（最新記事）は必ずそのまま。上限超過分は後ろに回す（捨てない）。
-    該当ソースしか残っていない場合は上限を超えても詰める（空きを作らない）。
+    該当記事しか残っていない場合は上限を超えても詰める（空きを作らない）。
     """
-    top, rest, count = [], [], {}
-    for a in articles:
+    top, rest, count, ev_count = [], [], {}, {}
+    for i, a in enumerate(articles):
         src = a.get('source', '')
-        if len(top) < top_n and count.get(src, 0) < per_source:
+        ev = events[i] if events is not None else None
+        if (len(top) < top_n and count.get(src, 0) < per_source
+                and (ev is None or ev_count.get(ev, 0) < per_event)):
             top.append(a)
             count[src] = count.get(src, 0) + 1
+            if ev is not None:
+                ev_count[ev] = ev_count.get(ev, 0) + 1
         else:
             rest.append(a)
     # 他ソースが足りず top が埋まらなかった場合は、新しい順に補充
@@ -966,9 +1081,12 @@ def get_all_news() -> dict:
         merged.sort(key=lambda a: a.get('ts') or 0, reverse=True)
         result[category] = merged
 
-    result = dedupe_across_categories(result)   # カテゴリ横断の同一記事を除去
     translate_pending_with_gemini(result)        # Google 翻訳に失敗した英語記事を Gemini で一括翻訳
-    result = {c: diversify(arts) for c, arts in result.items()}   # 上位の同一ソース偏りを抑制
+    idf = build_title_idf(result)                # 見出し類似度の重み（このビルドの全見出しから）
+    result = dedupe_across_categories(result, idf)   # カテゴリ横断の同一記事を除去（リンク一致＋ほぼ同じ見出し）
+    result = {c: fold_duplicates(arts, idf) for c, arts in result.items()}   # 他社の同じ記事を代表1件に畳む
+    # 上位7件で「同一ソース2件まで」「同一イベント（地震の続報群など）2件まで」を同時に満たすよう並べ替え
+    result = {c: diversify(arts, events=event_groups(arts)) for c, arts in result.items()}
     _cache = result
     _cache_ts = time.time()
     # RSSに画像がない記事の og:image をバックグラウンドで非同期取得（ページ表示をブロックしない）

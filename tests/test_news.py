@@ -86,6 +86,84 @@ class KeywordTest(unittest.TestCase):
         self.assertFalse(ex.search('高市首相、原潜導入の結論は「予断せず検討に着手」　安保3文書'))
 
 
+def _art(title, source='S', link=None):
+    return {'title': title, 'source': source, 'link': link or f'https://ex.jp/{abs(hash(title))}'}
+
+
+# 2026-12-18 の実データから抜粋（北海道の震度5強・ドゥテルテ氏罷免・ファミマ情報漏えい ほか）
+_REAL_TITLES = [
+    'ファミマ印刷情報漏えいか　最大36万件、不正アクセス(共同通信)',
+    'ファミマ不正アクセスで情報36万件流出か(共同通信)',
+    'フィリピンのドゥテルテ副大統領、罷免され公職追放　2028年大統領選に出られず(BBC News)',
+    'フィリピンのドゥテルテ副大統領、罷免され公職追放　2028年大統領選に出られず',
+    'サラ・ドゥテルテ氏の解任はフィリピン政治にとって何を意味するのか',
+    '【各地の情報】北海道東部で震度5強 ライフライン・各市町村の情報 これまで大きな被害なし',
+    '【北海道根室地方で震度5強】午後10時40分時点 目立った被害の情報はなし 根室市役所',
+    '【速報中】北海道・別海町で震度5強(テレビ朝日系（ANN）)',
+    '【速報】北海道で震度5強の地震　北海道・泊原発　宮城県・女川原発　異常なし',
+    'FRB政策、米国経済、AIの影響に関するゴールドマンのカプラン',
+    '米国、AIサプライチェーンの混乱を警告する',
+    '大阪 公園の池から人骨 去年発見の遺体とDNA型一致',
+    '避難所の“TKBB” 48時間で一定の環境を確保 防災庁が目標公表',
+]
+
+
+class TitleSimilarityTest(unittest.TestCase):
+    def setUp(self):
+        self.idf = app.build_title_idf({'x': [_art(t) for t in _REAL_TITLES]})
+        self.g = {t: app.title_grams(t) for t in _REAL_TITLES}
+
+    def sim(self, i, j):
+        return app.title_similarity(self.g[_REAL_TITLES[i]], self.g[_REAL_TITLES[j]], self.idf)
+
+    def test_tokens_drop_tags_source_and_kana(self):
+        g = app.title_grams('【速報】北海道で震度5強(テレビ朝日系（ANN）)')
+        self.assertIn('震度', g)
+        self.assertNotIn('速報', g)                 # 定型タグは除く
+        self.assertFalse({'ann', 'テレ'} & g)       # 末尾の配信元（入れ子の括弧も）は除く
+        self.assertIn('google', app.title_grams('Googleが発表'))   # 英字は1語
+
+    def test_same_story_is_similar(self):
+        self.assertGreaterEqual(self.sim(0, 1), app.TITLE_FOLD_SIM)   # 他社の同じ記事
+        self.assertGreaterEqual(self.sim(2, 3), app.TITLE_CROSS_SIM)  # 配信元だけ違う同じ記事
+
+    def test_different_angle_is_not_folded(self):
+        self.assertLess(self.sim(2, 4), app.TITLE_FOLD_SIM)   # 同じ出来事でも解説記事は残す
+        self.assertLess(self.sim(9, 10), app.TITLE_FOLD_SIM)
+
+    def test_event_groups(self):
+        ids = app.event_groups([_art(t) for t in _REAL_TITLES])
+        self.assertEqual(len({ids[i] for i in (5, 6, 7, 8)}), 1)   # 地震の続報群は1イベント
+        self.assertEqual(ids[2], ids[4])                            # 罷免の速報と解説も同じイベント
+        self.assertNotEqual(ids[9], ids[10])                        # 「米国」「AI」が共通なだけ → 別
+        self.assertNotEqual(ids[5], ids[12])                        # 防災の話題でも地震速報とは別
+
+
+class FoldDuplicatesTest(unittest.TestCase):
+    def test_fold_keeps_first_and_lists_related(self):
+        arts = [_art(_REAL_TITLES[0], 'Yahoo'), _art(_REAL_TITLES[11]), _art(_REAL_TITLES[1], '共同')]
+        idf = app.build_title_idf({'x': arts})
+        out = app.fold_duplicates(arts, idf)
+        self.assertEqual([a['title'] for a in out], [_REAL_TITLES[0], _REAL_TITLES[11]])
+        self.assertEqual(out[0]['related'][0]['title'], _REAL_TITLES[1])
+        self.assertEqual(out[0]['related'][0]['source'], '共同')
+        self.assertNotIn('related', arts[0])   # 元の dict は変更しない（キャッシュ共有のため）
+
+    def test_cross_category_drops_near_identical_title(self):
+        res = {'国際': [_art(_REAL_TITLES[2], 'Yahoo')], '主要': [_art(_REAL_TITLES[3], 'BBC')]}
+        idf = app.build_title_idf(res)
+        out = app.dedupe_across_categories(res, idf)
+        self.assertEqual(len(out['国際']), 1)
+        self.assertEqual(out['主要'], [])
+        # idf を渡さなければ従来どおりリンク一致のみ
+        self.assertEqual(len(app.dedupe_across_categories(res)['主要']), 1)
+
+    def test_same_category_duplicates_are_folded_not_dropped(self):
+        res = {'国際': [_art(_REAL_TITLES[2], 'Yahoo'), _art(_REAL_TITLES[3], 'BBC')]}
+        idf = app.build_title_idf(res)
+        out = app.dedupe_across_categories(res, idf)
+        self.assertEqual(len(out['国際']), 2)   # 横断の重複排除では消さず、fold_duplicates で畳む
+
 
 class EnvHoursTest(unittest.TestCase):
     def test_invalid_values_fall_back(self):
@@ -469,6 +547,48 @@ class OverviewFreshnessTest(unittest.TestCase):
         self.assertNotIn('4時間前の古い見出し', overview)
         self.assertIn('時点の記事にもとづきます', overview)
         self.assertIn('生成</span>', overview)
+
+
+class DiversifyEventTest(unittest.TestCase):
+    def test_event_and_source_caps_hold_together(self):
+        quake = [_art(t, f'src{i}') for i, t in enumerate(_REAL_TITLES[5:9])]   # 地震4本（ソースは別々）
+        others = [_art(_REAL_TITLES[11], 'A'), _art(_REAL_TITLES[12], 'A'), _art(_REAL_TITLES[0], 'A'),
+                  _art(_REAL_TITLES[2], 'B'), _art(_REAL_TITLES[9], 'C'), _art(_REAL_TITLES[10], 'D')]
+        arts = quake + others
+        out = app.diversify(arts, top_n=7, per_source=2, events=app.event_groups(arts))
+        top = [a['title'] for a in out[:7]]
+        self.assertEqual(sum(t in _REAL_TITLES[5:9] for t in top), 2)   # 地震は上位7件で2本まで
+        self.assertEqual(sum(a['source'] == 'A' for a in out[:7]), 2)  # ソース上限も同時に守る
+        self.assertEqual(out[0]['title'], _REAL_TITLES[5])              # 先頭（最新）はそのまま
+        self.assertEqual(len(out), len(arts))                           # 捨てない
+
+    def test_fill_when_only_one_event(self):
+        arts = [_art(t, f'src{i}') for i, t in enumerate(_REAL_TITLES[5:9])]
+        out = app.diversify(arts, top_n=7, per_source=2, events=app.event_groups(arts))
+        self.assertEqual(len(out), 4)   # 他の話題が無ければ上限を超えても詰める
+
+
+class RelatedTemplateTest(unittest.TestCase):
+    """畳んだ関連記事が「他N件の関連記事」として表示される"""
+
+    def setUp(self):
+        self._saved = (app._cache, app._cache_ts, app._enqueue_missing_ogp, app._prefetch_ogp)
+        app._enqueue_missing_ogp = lambda *a, **k: None
+        app._prefetch_ogp = lambda *a, **k: None
+        now = time.time()
+        rep = {'title': '代表記事', 'link': 'https://ex.jp/rep', 'summary': '', 'published': '2026/01/01(Thu) 00:00',
+               'ts': now - 60, 'source': 'X', 'image': '',
+               'related': [{'title': '同じ記事の他社版', 'link': 'https://ex.jp/rel', 'source': '共同'}]}
+        app._cache = {c: [rep] for c in app.FEEDS}
+        app._cache_ts = now
+
+    def tearDown(self):
+        app._cache, app._cache_ts, app._enqueue_missing_ogp, app._prefetch_ogp = self._saved
+
+    def test_related_is_rendered(self):
+        html = app.app.test_client().get('/').get_data(as_text=True)
+        self.assertIn('他1件の関連記事', html)
+        self.assertIn('href="https://ex.jp/rel"', html)
 
 
 if __name__ == '__main__':
