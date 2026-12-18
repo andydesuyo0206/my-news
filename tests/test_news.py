@@ -81,6 +81,10 @@ class KeywordTest(unittest.TestCase):
         ex = app._KEYWORD_EXCLUDE['政治']
         self.assertTrue(ex.search('国会議員野球大会で優勝'))
         self.assertFalse(ex.search('比例定数31削減法案、採決先送り'))
+        # 災害の速報は「政府」「官邸」を含んでも政治欄に入れない（2026-12-18 の実例）
+        self.assertTrue(ex.search('【速報】政府が官邸連絡室を設置 北海道・別海町で最大震度5強の強い地震'))
+        self.assertFalse(ex.search('高市首相、原潜導入の結論は「予断せず検討に着手」　安保3文書'))
+
 
 
 class EnvHoursTest(unittest.TestCase):
