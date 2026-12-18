@@ -381,6 +381,24 @@
       background: #f0ede7; border-radius: 2px; padding: 1px 6px;
     }
     .art-time { font-size: .6rem; color: var(--muted-lt); white-space: nowrap; }
+    /* 版の切り替え（朝刊版／最新版）と、朝刊版の「朝刊以降の速報」枠 */
+    .edition-bar { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
+    .ed-tab {
+      font-size: .78rem; font-weight: 700; padding: 6px 14px; border-radius: 999px; text-decoration: none;
+      color: var(--muted); border: 1px solid var(--border-lt); background: transparent;
+    }
+    .ed-tab small { font-weight: 400; margin-left: 4px; }
+    .ed-tab.ed-active { background: var(--navy); color: #fff; border-color: var(--navy); }
+    .breaking {
+      border: 1px solid var(--border-lt); border-left: 4px solid #dc2626; border-radius: var(--radius);
+      padding: 10px 16px; margin-bottom: 18px; background: rgba(220,38,38,.04);
+    }
+    .breaking-hd { font-size: .78rem; font-weight: 800; color: #dc2626; margin-bottom: 4px; }
+    .breaking-hd small { font-weight: 400; color: var(--muted); margin-left: 6px; }
+    .breaking ul { margin: 0; padding-left: 1.1em; }
+    .breaking li { font-size: .82rem; line-height: 1.6; margin: 3px 0; }
+    .breaking a { color: inherit; }
+    .breaking .bk-meta { font-size: .64rem; color: var(--muted-lt); margin-left: 6px; }
     /* 翻訳記事の原文見出し（訳が不自然なときに意味を確かめられるように） */
     .art-orig { font-size: .66rem; color: var(--muted-lt); margin-top: 2px; line-height: 1.45; }
     /* 同じ出来事を報じた他社の記事（代表記事の下に折りたたみ） */
@@ -745,6 +763,7 @@
     html[data-theme="dark"] .art:active { background: rgba(91,156,246,.14); }
     html[data-theme="dark"] .art.visited .art-title { color: #4d6f90; }
     html[data-theme="dark"] .art-src { background: #1a2f45; color: var(--muted); }
+    html[data-theme="dark"] .ed-tab.ed-active { background: #1e4d8c; border-color: #1e4d8c; color: #fff; }
     html[data-theme="dark"] .kotoba-thumb { background: #0d2035; }
     html[data-theme="dark"] .yoraku-thumb { background: #0c2a1c; }
     html[data-theme="dark"] .expert-picks .sc-hd { background: #0d2232; }
@@ -776,7 +795,7 @@
   </style>
 </head>
 <body>
-{% if static_mode %}
+{% if static_mode and edition != 'morning' %}
 <!-- 静的版：ビルドが3時間以上止まっていたら注意を出す（定期ビルドの停止に気づけるように） -->
 <div id="stale-notice" hidden style="background:#b45309;color:#fff;text-align:center;font-size:.8rem;padding:.4rem 1rem;">
   ⚠ 自動更新が止まっています（最終更新 {{ last_updated }}）。表示中のニュースは古い可能性があります。
@@ -822,7 +841,7 @@
             <span id="theme-icon">🌙</span>
           </button>
         </div>
-        <div class="mh-edition">最終更新 {{ last_updated }}</div>
+        <div class="mh-edition">{% if edition == 'morning' %}朝刊版 {{ morning_label }} 確定{% else %}最終更新 {{ last_updated }}{% endif %}</div>
       </div>
     </div>
     <nav class="mh-nav" role="navigation" aria-label="カテゴリナビ">
@@ -845,6 +864,16 @@
 
     <!-- 左：ニュース -->
     <main class="main">
+      {% if edition %}
+      <!-- 版の切り替え：朝刊版（毎朝6:30以降の最初のビルドで確定）／最新版（約30分ごと） -->
+      <nav class="edition-bar" aria-label="版の切り替え">
+        {% if morning_label %}
+          <a class="ed-tab{% if edition == 'morning' %} ed-active{% endif %}" href="morning.html"{% if edition == 'morning' %} aria-current="page"{% endif %}>📰 朝刊版 <small>{{ morning_label }} 確定</small></a>
+        {% endif %}
+        <a class="ed-tab{% if edition == 'latest' %} ed-active{% endif %}" href="./"{% if edition == 'latest' %} aria-current="page"{% endif %}>⚡ 最新版 <small>{% if edition == 'latest' %}{{ last_updated }} 更新{% else %}約30分ごと{% endif %}</small></a>
+      </nav>
+      {% endif %}
+      {% if edition == 'morning' %}<!--BREAKING:START--><!--BREAKING:END-->{% endif %}
 
       <!-- ══ 今日のニュース全体像 ══ -->
       <section id="top" class="overview">

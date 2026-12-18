@@ -7,18 +7,24 @@ dist/ に書き出す。サーバー常駐が不要になるため、無料の�
 Actions の cache で次回ビルドへ引き継ぐ（Gemini の呼び出し回数と取得時間を抑えるため）。
 
 使い方:
-    python build_static.py            # → dist/index.html, dist/health.json, dist/manifest.json
+    python build_static.py            # → dist/index.html, dist/morning.html, dist/health.json, dist/manifest.json
+
+朝刊版：毎朝 MORNING_EDITION_AT（JST）以降の最初のビルドを「本日の朝刊」としてキャッシュに保存し、
+以後のビルドでは記事を差し替えず「朝刊以降の速報」枠だけを更新して morning.html として公開する。
+（夜に見ても朝の時点で確定した紙面を読めるように。index.html は従来どおり約30分ごとの最新版）
 環境変数:
     GEMINI_API_KEY   任意。未設定ならテンプレート文
     SITE_URL         公開URL（og:url 用）
     BUILD_CACHE_DIR  キャッシュ置き場（既定 .build-cache）
     BUILD_OUT_DIR    出力先（既定 dist）
+    MORNING_EDITION_AT  朝刊版を確定する時刻 HH:MM（JST、既定 06:30）
 """
 import json
 import os
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, wait
+import re
 from datetime import datetime, timezone
 
 HERE      = os.path.dirname(os.path.abspath(__file__))
@@ -35,6 +41,17 @@ OGP_CACHE_FILE   = os.path.join(CACHE_DIR, 'ogp_cache.json')
 TRANS_CACHE_FILE = os.path.join(CACHE_DIR, 'trans_cache.json')
 OGP_WAIT_SEC     = 90     # OGP 取得の待ち上限（ビルド時間の上限を守る）
 MIN_ARTICLES     = 20     # これ未満なら異常とみなし公開しない（前回の公開版を残す）
+MORNING_DIR      = os.path.join(CACHE_DIR, 'morning')
+MORNING_HTML     = os.path.join(MORNING_DIR, 'index.html')
+MORNING_META     = os.path.join(MORNING_DIR, 'meta.json')
+MORNING_AT       = os.environ.get('MORNING_EDITION_AT') or '06:30'
+BREAKING_MAX     = 5      # 朝刊版の「朝刊以降の速報」枠の最大件数
+_BREAKING_RE     = re.compile(r'<!--BREAKING:START-->.*?<!--BREAKING:END-->', re.S)
+_BREAKING_TMPL   = '''<!--BREAKING:START--><section class="breaking" aria-label="朝刊以降の速報">
+  <div class="breaking-hd">⚡ 朝刊以降の速報<small>{{ updated }} 更新・最新版から</small></div>
+  {% if items %}<ul>{% for a in items %}<li><a href="{{ a.link }}" target="_blank" rel="noopener">{{ a.title }}</a><span class="bk-meta">{{ a.source }}・{{ a.time }}</span></li>{% endfor %}</ul>
+  {% else %}<div class="bk-meta" style="margin-left:0">朝刊の確定後、新しいニュースはまだありません。</div>{% endif %}
+</section><!--BREAKING:END-->'''
 
 
 def _load_json(path: str) -> dict:
@@ -74,6 +91,70 @@ def persist_caches(news: dict) -> None:
     print(f'[DEBUG] persist_caches: ogp={len(ogp)} trans={len(trans)}')
 
 
+def _hhmm(d: datetime) -> str:
+    return f'{d.hour}:{d.minute:02d}'
+
+
+def is_morning_build(now_jst: datetime, meta: dict) -> bool:
+    """今日の朝刊版がまだ無く、確定時刻（既定 6:30）を過ぎていれば、このビルドを朝刊版にする。
+    定期ビルドは約30分ごとなので、通常 6:30〜7:00 の間に確定する（遅れた場合はその時刻で確定）"""
+    h, m = (int(x) for x in MORNING_AT.split(':'))
+    return meta.get('date') != now_jst.date().isoformat() and (now_jst.hour, now_jst.minute) >= (h, m)
+
+
+def breaking_html(news: dict, morning: dict, now_jst: datetime) -> str:
+    """朝刊確定後に出た記事（朝刊に載っていないもの）を新しい順に最大 BREAKING_MAX 件"""
+    seen = set(morning.get('links') or [])
+    items, used = [], set()
+    for arts in news.values():
+        for a in arts:
+            link = a.get('link') or '#'
+            if (a.get('ts') or 0) > morning.get('ts', 0) and link not in seen and link not in used and link != '#':
+                used.add(link)
+                items.append(a)
+    items.sort(key=lambda a: a.get('ts') or 0, reverse=True)
+    rows = [{'link': a.get('link'), 'title': a.get('title', ''), 'source': a.get('source', ''),
+             'time': _hhmm(datetime.fromtimestamp(a['ts'], news_app.JST))} for a in items[:BREAKING_MAX]]
+    # Flask の Jinja 環境（文字列テンプレートも自動エスケープ）で描画し、RSS 由来の文字列を無害化する
+    return news_app.app.jinja_env.from_string(_BREAKING_TMPL).render(items=rows, updated=_hhmm(now_jst))
+
+
+def render_page(client, edition: str, morning_label: str) -> bytes:
+    news_app.app.config['EDITION'] = edition
+    news_app.app.config['MORNING_LABEL'] = morning_label
+    r = client.get('/')
+    if r.status_code != 200:
+        raise RuntimeError(f'/ の描画に失敗 status={r.status_code}（edition={edition}）')
+    return r.data
+
+
+def build_editions(client, news: dict, now_jst: datetime) -> dict:
+    """index.html（最新版）と morning.html（朝刊版）を OUT_DIR に書き出し、朝刊版の情報を返す"""
+    meta = _load_json(MORNING_META)
+    if is_morning_build(now_jst, meta):
+        meta = {'date': now_jst.date().isoformat(), 'ts': time.time(),
+                'label': f'{now_jst.month}/{now_jst.day} {_hhmm(now_jst)}',
+                'links': [a.get('link') for arts in news.values() for a in arts]}
+        html = render_page(client, 'morning', meta['label'])
+        os.makedirs(MORNING_DIR, exist_ok=True)
+        with open(MORNING_HTML, 'wb') as f:
+            f.write(html)
+        _save_json(MORNING_META, meta)
+        print(f'[DEBUG] build_editions: 朝刊版を確定 {meta["label"]}')
+    has_morning = os.path.exists(MORNING_HTML) and meta.get('label')
+
+    with open(os.path.join(OUT_DIR, 'index.html'), 'wb') as f:
+        f.write(render_page(client, 'latest', meta['label'] if has_morning else ''))
+
+    if has_morning:
+        with open(MORNING_HTML, encoding='utf-8') as f:
+            html = f.read()
+        html = _BREAKING_RE.sub(lambda _m: breaking_html(news, meta, now_jst), html, count=1)
+        with open(os.path.join(OUT_DIR, 'morning.html'), 'w', encoding='utf-8') as f:
+            f.write(html)
+    return {'label': meta.get('label') if has_morning else None, 'date': meta.get('date') if has_morning else None}
+
+
 def fetch_missing_ogp(news: dict) -> None:
     """画像のない記事の og:image を同期的に取得（静的版はクライアント側の後追い取得ができないため）"""
     links = []
@@ -111,17 +192,17 @@ def main() -> int:
     client = news_app.app.test_client()
     os.makedirs(OUT_DIR, exist_ok=True)
 
-    r = client.get('/')
-    if r.status_code != 200:
-        print(f'[ERROR] main: / の描画に失敗 status={r.status_code}')
+    try:
+        morning = build_editions(client, news, datetime.now(news_app.JST))
+    except RuntimeError as e:
+        print(f'[ERROR] main: {e}')
         return 1
-    with open(os.path.join(OUT_DIR, 'index.html'), 'wb') as f:
-        f.write(r.data)
 
     health = client.get('/health').get_json()
     health['built_at'] = datetime.now(timezone.utc).isoformat(timespec='seconds')
     health['build_sec'] = round(time.time() - t0, 1)
     health.pop('max_rss_mb', None)   # ビルド環境の値で意味がないため除外
+    health['morning_edition'] = morning   # 朝刊版の確定時刻（未作成なら null）
     _save_json(os.path.join(OUT_DIR, 'health.json'), health)
 
     with open(os.path.join(OUT_DIR, 'manifest.json'), 'wb') as f:

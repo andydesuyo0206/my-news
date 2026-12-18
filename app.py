@@ -3086,6 +3086,9 @@ def index():
         fresh_hours=FRESH_HOURS,
         # 静的生成（build_static.py）時は更新ボタンと /api/ogp の後追い取得を無効化する
         static_mode=app.config.get('STATIC_MODE', False),
+        # 静的版の版管理（build_static.py が設定）：edition = 'morning'（朝刊版）/ 'latest'（最新版）/ None
+        edition=app.config.get('EDITION'),
+        morning_label=app.config.get('MORNING_LABEL', ''),   # 例「12/19 6:34」。朝刊版が未作成なら空
         site_url=SITE_URL,
         built_at_ms=int(time.time() * 1000),
         last_updated=(lambda d: f"{d.hour}:{d.minute:02d}")(datetime.fromtimestamp(_cache_ts, JST)) if _cache_ts else '—',

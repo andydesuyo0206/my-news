@@ -667,5 +667,106 @@ class OrigTitleTemplateTest(unittest.TestCase):
         self.assertIn('lead', app.app.test_client().get('/health').get_json())
 
 
+class MorningEditionTest(unittest.TestCase):
+    """朝刊版：毎朝 6:30 以降の最初のビルドで確定し、以後は「朝刊以降の速報」枠だけ更新する"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        saved_tmpdir = os.environ.get('TMPDIR')
+        os.environ['BUILD_CACHE_DIR'] = os.path.join(cls.tmp.name, 'cache')
+        os.environ['BUILD_OUT_DIR'] = os.path.join(cls.tmp.name, 'dist')
+        import build_static   # import 時に TMPDIR を書き換えるので元に戻す
+        os.environ['TMPDIR'] = saved_tmpdir
+        cls.bs = build_static
+
+    @classmethod
+    def tearDownClass(cls):
+        os.environ.pop('BUILD_CACHE_DIR', None)
+        os.environ.pop('BUILD_OUT_DIR', None)
+        cls.tmp.cleanup()
+
+    def setUp(self):
+        from datetime import datetime
+        self.dt = lambda h, m, d=19: datetime(2026, 12, d, h, m, tzinfo=app.JST)
+        self._saved = (app._cache, app._cache_ts, app._enqueue_missing_ogp, app._prefetch_ogp,
+                       dict(app.app.config))
+        app._enqueue_missing_ogp = lambda *a, **k: None
+        app._prefetch_ogp = lambda *a, **k: None
+        app.app.config['STATIC_MODE'] = True
+        os.makedirs(self.bs.OUT_DIR, exist_ok=True)
+        for f in (self.bs.MORNING_HTML, self.bs.MORNING_META, os.path.join(self.bs.OUT_DIR, 'morning.html')):
+            if os.path.exists(f):
+                os.remove(f)
+
+    def tearDown(self):
+        app._cache, app._cache_ts, app._enqueue_missing_ogp, app._prefetch_ogp, cfg = self._saved
+        app.app.config.clear()
+        app.app.config.update(cfg)
+
+    def _set_news(self, titles, ts):
+        arts = [{'title': t, 'link': f'https://ex.jp/{i}-{int(ts)}', 'summary': '', 'published': '2026/12/19(Sat) 06:00',
+                 'ts': ts, 'source': 'NHK', 'image': ''} for i, t in enumerate(titles)]
+        app._cache = {c: list(arts) for c in app.FEEDS}
+        app._cache_ts = time.time()
+        return app._cache
+
+    def test_is_morning_build(self):
+        self.assertFalse(self.bs.is_morning_build(self.dt(6, 29), {}))              # 確定時刻前
+        self.assertTrue(self.bs.is_morning_build(self.dt(6, 31), {}))
+        self.assertTrue(self.bs.is_morning_build(self.dt(9, 0), {'date': '2026-12-18'}))   # 前日の朝刊しか無い
+        self.assertFalse(self.bs.is_morning_build(self.dt(9, 0), {'date': '2026-12-19'}))  # 今日はもう確定済み
+
+    def test_breaking_lists_only_new_articles_escaped(self):
+        morning = {'ts': 1000.0, 'links': ['https://ex.jp/old']}
+        news = {'主要': [
+            {'title': '<script>x</script>新着', 'link': 'https://ex.jp/new', 'source': 'NHK', 'ts': 2000.0},
+            {'title': '朝刊に載った記事', 'link': 'https://ex.jp/old', 'source': 'NHK', 'ts': 2000.0},
+            {'title': '朝刊より前の記事', 'link': 'https://ex.jp/before', 'source': 'NHK', 'ts': 500.0},
+        ], '経済': [{'title': '<script>x</script>新着', 'link': 'https://ex.jp/new', 'source': 'NHK', 'ts': 2000.0}]}
+        html = self.bs.breaking_html(news, morning, self.dt(12, 0))
+        self.assertEqual(html.count('<li>'), 1)                 # 朝刊掲載済み・朝刊前・重複は除く
+        self.assertIn('&lt;script&gt;', html)                   # RSS 由来の文字列はエスケープ
+        self.assertTrue(html.startswith('<!--BREAKING:START-->') and html.endswith('<!--BREAKING:END-->'))
+        empty = self.bs.breaking_html({}, morning, self.dt(12, 0))
+        self.assertIn('まだありません', empty)
+
+    def test_fixed_once_then_only_breaking_updates(self):
+        client = app.app.test_client()
+        t0 = time.time()
+        news = self._set_news(['朝の記事A', '朝の記事B'], t0 - 600)
+        info = self.bs.build_editions(client, news, self.dt(6, 34))
+        self.assertEqual(info['label'], '12/19 6:34')
+        with open(os.path.join(self.bs.OUT_DIR, 'morning.html'), encoding='utf-8') as f:
+            m1 = f.read()
+        self.assertIn('朝刊版 12/19 6:34 確定', m1)
+        self.assertNotIn('stale-notice', m1)                     # 朝刊版は「更新停止」警告を出さない
+
+        # 昼のビルド：記事が入れ替わっても朝刊版の紙面はそのまま、速報枠にだけ新着が出る
+        news = self._set_news(['昼の新着ニュース'], time.time() + 60)
+        info = self.bs.build_editions(client, news, self.dt(12, 0))
+        self.assertEqual(info['label'], '12/19 6:34')
+        with open(os.path.join(self.bs.OUT_DIR, 'morning.html'), encoding='utf-8') as f:
+            m2 = f.read()
+        body = m2.split('<!--BREAKING:END-->')[1]
+        self.assertIn('朝の記事A', body)
+        self.assertNotIn('昼の新着ニュース', body)
+        self.assertIn('昼の新着ニュース', m2.split('<!--BREAKING:END-->')[0])
+        with open(os.path.join(self.bs.OUT_DIR, 'index.html'), encoding='utf-8') as f:
+            latest = f.read()
+        self.assertIn('昼の新着ニュース', latest)
+        self.assertIn('href="morning.html"', latest)            # 最新版から朝刊版へ切り替えられる
+        self.assertIn('stale-notice', latest)
+
+    def test_no_morning_yet(self):
+        client = app.app.test_client()
+        news = self._set_news(['深夜の記事'], time.time())
+        info = self.bs.build_editions(client, news, self.dt(3, 0))
+        self.assertIsNone(info['label'])
+        self.assertFalse(os.path.exists(os.path.join(self.bs.OUT_DIR, 'morning.html')))
+        with open(os.path.join(self.bs.OUT_DIR, 'index.html'), encoding='utf-8') as f:
+            self.assertNotIn('href="morning.html"', f.read())
+
+
 if __name__ == '__main__':
     unittest.main()
