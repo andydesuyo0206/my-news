@@ -183,6 +183,7 @@ _GEMINI_MODELS = [m.strip() for m in os.environ.get('GEMINI_MODELS', '').split('
     or ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite', 'gemini-3.8-flash']
 _ai_last_model: str = ''   # 直近の生成に実際に使われたモデル（/health で公開）
 _ai_last_source: str = ''  # 直近に表示した要約の出所（gemini / template_*）
+_ai_last_fallback: dict = {}  # 直近のフォールバック {source, reason, at}（/health で公開。原因調査用）
 _ai_model_errors: dict = {}  # モデル → 直近の失敗理由（/health で公開。キーは含めない）
 
 
@@ -2515,6 +2516,24 @@ def generate_multi_expert_comments(news: dict) -> list:
 WEEKDAY_JP = ['月', '火', '水', '木', '金', '土', '日']
 
 
+def _digest_summary(news: dict, limit: int = 3) -> str:
+    """AI要約が使えないときの要約欄。汎用の定型文ではなく、主要ニュースの見出しを並べる。
+    下のカードにはカテゴリ別の先頭記事が出るため、ここは「主要」から（無ければ各カテゴリ先頭から）選ぶ。"""
+    pool = list(news.get('主要', []))
+    if len(pool) < limit:
+        pool += [arts[0] for cat, _e, _c in _CAT_META if (arts := news.get(cat))]
+    titles: list[str] = []
+    for a in pool:
+        t = (a.get('title') or '').strip()
+        if t and t not in titles:
+            titles.append(t)
+        if len(titles) >= limit:
+            break
+    if not titles:
+        return '新しい記事がありません。'
+    return 'AI要約を生成できなかったため、主要な見出しを並べています：' + ' ／ '.join(f'「{t}」' for t in titles)
+
+
 def _build_highlights(news: dict) -> list:
     """_CAT_META に基づくカード用ハイライトリストを生成"""
     highlights = []
@@ -2565,7 +2584,10 @@ def _refresh_ai_batch_locked(news: dict, s_article: dict | None) -> dict:
     s_article = s_article or {}
 
     # ── テンプレートフォールバック ────────────────────────────────────
-    def _fallback(source: str) -> dict:
+    def _fallback(source: str, reason: str = '') -> dict:
+        global _ai_last_fallback
+        _ai_last_fallback = {'source': source, 'reason': reason or source, 'at': int(time.time())}
+        print(f'[WARN] _refresh_ai_batch: フォールバック source={source} reason={reason or source}')
         s_title   = s_article.get('title',   '')
         s_summary = s_article.get('summary', '')[:150]
         s_source  = s_article.get('source',  '')
@@ -2588,7 +2610,7 @@ def _refresh_ai_batch_locked(news: dict, s_article: dict | None) -> dict:
                 break
         return {
             'overview': {
-                'summary': _template_summary(day, date_str, themes),
+                'summary': _digest_summary(news),   # 汎用文より情報量のある見出しダイジェスト
                 'themes': themes, 'highlights': _build_highlights(news),
                 'source': source,
             },
@@ -2599,7 +2621,7 @@ def _refresh_ai_batch_locked(news: dict, s_article: dict | None) -> dict:
 
     if not GEMINI_KEY:
         print('[DEBUG] _refresh_ai_batch: GEMINI_KEY 未設定 → テンプレート使用')
-        return _fallback('template_no_key')
+        return _fallback('template_no_key', 'GEMINI_API_KEY 未設定')
 
     # ── プロンプト構築 ───────────────────────────────────────────────
     # 各カテゴリの記事に ID を振って渡し、重要記事の選定は Gemini に任せる
@@ -2607,13 +2629,15 @@ def _refresh_ai_batch_locked(news: dict, s_article: dict | None) -> dict:
     print(f'[DEBUG] _refresh_ai_batch: GEMINI_KEY 設定済み ({len(GEMINI_KEY)}文字) → 1コールで全AI生成')
     candidates = build_ai_candidates(news)
     if not candidates:
-        return _fallback('template_no_news')
+        return _fallback('template_no_news', '要約対象の記事がない')
     prompt = build_ai_prompt(date_str, candidates)
 
     raw = _call_claude(prompt, max_tokens=AI_MAX_OUTPUT_TOKENS)
     if not raw:
-        print('[WARN] _refresh_ai_batch: API失敗 → テンプレートにフォールバック')
-        return _fallback('template_api_error')
+        # 各モデルの失敗理由（429・503・タイムアウト等）をまとめて残す
+        why = '; '.join(f"{m}: {e.get('http') or ''} {e.get('message', '')}".strip()
+                        for m, e in _ai_model_errors.items()) or 'API応答なし'
+        return _fallback('template_api_error', why[:300])
 
     try:
         parsed = parse_ai_response(raw, candidates)
@@ -2641,7 +2665,7 @@ def _refresh_ai_batch_locked(news: dict, s_article: dict | None) -> dict:
 
     except Exception as e:
         print(f'[WARN] _refresh_ai_batch: JSON解析失敗 ({type(e).__name__}: {e}) → テンプレートにフォールバック')
-        return _fallback('template_parse_error')
+        return _fallback('template_parse_error', f'{type(e).__name__}: {e}'[:300])
 
 
 # ─── AI 要約：入力の組み立て・プロンプト・応答の検証 ─────────────────────
@@ -2823,6 +2847,12 @@ def index():
     ai = _refresh_ai_batch(news, s_article)
     global _ai_last_source
     _ai_last_source = (ai.get('overview') or {}).get('source', '')   # /health 用：今表示中の要約の出所
+    # 要約はキャッシュ（最大4h）でも、下のカードは今の記事から作る（キャッシュ時点の古い見出しを出さない）
+    overview = {**ai['overview'], 'highlights': _build_highlights(news_enriched)}
+    gen_ts = (ai.get('meta') or {}).get('generated_at') or int(time.time())
+    ai_generated_at = (lambda d: f"{d.hour}:{d.minute:02d}")(datetime.fromtimestamp(gen_ts, JST))
+    # 要約の生成後に記事一覧が30分以上更新されていたら「どの時点の要約か」を注記する
+    ai_is_older = bool(_cache_ts) and _cache_ts - gen_ts > 1800
     return render_template(
         'index.html',
         news=news_enriched,
@@ -2838,7 +2868,9 @@ def index():
         last_updated=(lambda d: f"{d.hour}:{d.minute:02d}")(datetime.fromtimestamp(_cache_ts, JST)) if _cache_ts else '—',
         today_event=get_today_special(),
         shasetsu_comment=ai['shasetsu'],
-        news_overview=ai['overview'],
+        news_overview=overview,
+        ai_generated_at=ai_generated_at,
+        ai_is_older=ai_is_older,
         expert_picks=ai['picks'],
     )
 
@@ -2930,6 +2962,7 @@ def health():
             'generated_at': (_ai_batch_cache.get('meta') or {}).get('generated_at'),
             'models_order': _GEMINI_MODELS,
             'model_errors': _ai_model_errors,   # 上位モデルで失敗した理由（退避の原因調査用）
+            'last_fallback': _ai_last_fallback or None,   # 直近にテンプレートへ落ちた理由と時刻
         },
         # フィード別の死活。state: ok / stale(更新停止) / empty(404等・0件) / error(例外)
         'feeds_total': len(feeds),

@@ -203,6 +203,8 @@
     .ov-badge-ai     { background: rgba(30,77,140,.8); color: #a8c4f0; }
     .ov-badge-gemini { background: rgba(20,83,45,.8);  color: #86efac; }
     .ov-badge-tmpl   { background: rgba(120,53,15,.8); color: #fcd34d; }
+    .ov-badge-time   { background: transparent; color: rgba(255,255,255,.7); border: 1px solid rgba(255,255,255,.22); }
+    .ov-note { font-size: .68rem; color: var(--muted); padding: 8px 22px 0; }
     .overview-themes {
       padding: 11px 22px 0; display: flex; gap: 6px; flex-wrap: wrap;
     }
@@ -846,6 +848,7 @@
             {% else %}
               <span class="ov-badge ov-badge-tmpl">📰 自動まとめ</span>
             {% endif %}
+            {% if ai_generated_at %}<span class="ov-badge ov-badge-time" title="要約を生成した時刻">🕒 {{ ai_generated_at }} 生成</span>{% endif %}
           </div>
         </div>
         {% if news_overview.themes %}
@@ -854,6 +857,10 @@
           </div>
         {% endif %}
         <div class="overview-summary">{{ news_overview.summary }}</div>
+        {% if ai_is_older %}
+          <!-- 要約はキャッシュ（最大4時間）。記事一覧の方が新しいときは、どの時点の要約かを明示する -->
+          <div class="ov-note">※ この要約は {{ ai_generated_at }} 時点の記事にもとづきます（記事一覧は {{ last_updated }} 更新）</div>
+        {% endif %}
         {% if news_overview.highlights %}
           <div class="overview-grid">
             {% for item in news_overview.highlights %}

@@ -406,6 +406,65 @@ class AiBatchFlowTest(unittest.TestCase):
         r = app._refresh_ai_batch_locked(news, news['政治'][0])
         self.assertEqual(r['overview']['source'], 'template_api_error')
         self.assertEqual(r['shasetsu']['article']['title'], '首相が会見')
+        # 要約欄は汎用の定型文ではなく、実際の見出しを並べたダイジェスト
+        self.assertIn('「日銀が利上げ」', r['overview']['summary'])
+        self.assertIn('AI要約を生成できなかった', r['overview']['summary'])
+        self.assertEqual(app._ai_last_fallback['source'], 'template_api_error')
+
+    def test_parse_error_records_reason(self):
+        app._call_claude = lambda prompt, max_tokens=0: 'これはJSONではない'
+        news = _news_fixture()
+        r = app._refresh_ai_batch_locked(news, news['政治'][0])
+        self.assertEqual(r['overview']['source'], 'template_parse_error')
+        self.assertTrue(app._ai_last_fallback['reason'])     # 例外の種類と内容が残る（/health で確認できる）
+        self.assertIn('last_fallback', app.app.test_client().get('/health').get_json()['ai'])
+
+
+class DigestSummaryTest(unittest.TestCase):
+    def test_prefers_main_headlines_and_dedupes(self):
+        news = {'主要': [{'title': 'A'}, {'title': 'A'}, {'title': 'B'}, {'title': 'C'}, {'title': 'D'}]}
+        s = app._digest_summary(news)
+        self.assertIn('「A」 ／ 「B」 ／ 「C」', s)
+        self.assertNotIn('「D」', s)
+
+    def test_empty(self):
+        self.assertEqual(app._digest_summary({}), '新しい記事がありません。')
+
+
+class OverviewFreshnessTest(unittest.TestCase):
+    """要約がキャッシュ（最大4h）でも、下のカードは今の記事から作り、要約の時点を注記する"""
+
+    def setUp(self):
+        self._saved = (app._cache, app._cache_ts, app._enqueue_missing_ogp, app._prefetch_ogp,
+                       app._ai_batch_cache, app._ai_batch_ts)
+        app._enqueue_missing_ogp = lambda *a, **k: None
+        app._prefetch_ogp = lambda *a, **k: None
+        now = time.time()
+        app._cache = {c: [] for c in app.FEEDS}
+        app._cache['経済'] = [{'title': '今の経済ニュース', 'link': 'https://ex.jp/now', 'summary': '',
+                              'published': '2026/12/18(Fri) 09:00', 'ts': now - 60, 'source': 'X', 'image': ''}]
+        app._cache_ts = now
+        old_art = {'title': '4時間前の古い見出し', 'link': 'https://ex.jp/old', 'source': 'Y'}
+        app._ai_batch_cache = {
+            'overview': {'summary': 'AIの概観。', 'themes': [], 'source': 'gemini',
+                         'highlights': [{'category': '経済', 'emoji': '💹', 'color': '#000', 'article': old_art}]},
+            'shasetsu': {'text': '論点。', 'label': 'AIによる分析', 'article': old_art},
+            'picks': [],
+            'meta': {'model': 'm', 'generated_at': int(now - 3 * 3600)},
+        }
+        app._ai_batch_ts = now   # キャッシュは有効
+
+    def tearDown(self):
+        (app._cache, app._cache_ts, app._enqueue_missing_ogp, app._prefetch_ogp,
+         app._ai_batch_cache, app._ai_batch_ts) = self._saved
+
+    def test_cards_use_current_articles_and_note_is_shown(self):
+        html = app.app.test_client().get('/').get_data(as_text=True)
+        overview = html.split('id="top"')[1].split('id="shuyo"')[0]
+        self.assertIn('今の経済ニュース', overview)
+        self.assertNotIn('4時間前の古い見出し', overview)
+        self.assertIn('時点の記事にもとづきます', overview)
+        self.assertIn('生成</span>', overview)
 
 
 if __name__ == '__main__':
