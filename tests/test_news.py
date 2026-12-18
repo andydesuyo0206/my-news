@@ -235,6 +235,37 @@ class GeminiFallbackTest(unittest.TestCase):
         self.assertEqual(model_before, 'm-lite')
 
 
+class GeminiServerErrorFallbackTest(unittest.TestCase):
+    """Google 側の一時障害（503 等）でもテンプレートに落ちず次のモデルへ。401 等の恒久エラーは即中止"""
+
+    def _run(self, first_error_code):
+        import io, urllib.request as ur
+        saved = (ur.urlopen, app.GEMINI_KEY, app._ai_last_model)
+        tried = []
+        def fake(req, timeout=None):
+            tried.append(req.full_url.split('/models/')[1].split(':')[0])
+            if len(tried) == 1:
+                raise app.urllib.error.HTTPError(req.full_url, first_error_code, 'err', {},
+                                                 io.BytesIO(b'{"error":{"status":"X","message":"m"}}'))
+            return io.BytesIO(app.json.dumps({'candidates': [{'content': {'parts': [{'text': 'OK'}]}}]}).encode())
+        ur.urlopen, app.GEMINI_KEY = fake, 'dummy'
+        try:
+            return app._call_claude('p', models=['m-primary', 'm-lite']), tried
+        finally:
+            ur.urlopen, app.GEMINI_KEY, app._ai_last_model = saved
+            app._ai_model_errors.pop('m-primary', None)
+
+    def test_503_falls_back(self):
+        self.assertEqual(self._run(503), ('OK', ['m-primary', 'm-lite']))
+
+    def test_500_falls_back(self):
+        self.assertEqual(self._run(500), ('OK', ['m-primary', 'm-lite']))
+
+    def test_401_stops(self):
+        # キー不正は下位モデルでも同じ結果になるため試さない
+        self.assertEqual(self._run(401), ('', ['m-primary']))
+
+
 class GeminiTranslateTest(unittest.TestCase):
     """Google 翻訳に失敗した英語記事を Gemini で一括翻訳する"""
 

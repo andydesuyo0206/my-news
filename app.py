@@ -248,8 +248,10 @@ def _call_claude(prompt: str, max_tokens: int = 300, models: list | None = None,
             print(f'[WARN] Gemini API HTTPError {e.code} ({model}): {body_txt[:200]}')
             _ai_model_errors[model] = {'http': e.code, 'message': _gemini_error_message(body_txt),
                                        'at': int(time.time())}
-            if e.code in (429, 400, 403, 404):
-                continue   # 枠切れ・このモデルを使えない → 次のモデルへフォールバック
+            # 枠切れ(429)・このモデルを使えない(400/403/404)・Google 側の一時障害(500/502/503/504) → 次のモデルへ
+            # （503 は混雑による一時エラーで実運用で多発していたため、テンプレートに落とさず下位モデルを試す）
+            if e.code in (429, 400, 403, 404) or 500 <= e.code < 600:
+                continue
             return ''
         except Exception as e:
             print(f'[WARN] Gemini API 失敗 ({model}): {type(e).__name__}: {e}')
