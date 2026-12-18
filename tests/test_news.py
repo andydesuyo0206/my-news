@@ -591,6 +591,61 @@ class RelatedTemplateTest(unittest.TestCase):
         self.assertIn('他1件の関連記事', html)
         self.assertIn('href="https://ex.jp/rel"', html)
 
+
+class LeadScoreTest(unittest.TestCase):
+    """カテゴリ先頭は「最新」ではなく重要度スコアで選ぶ"""
+
+    def test_source_trust(self):
+        self.assertEqual(app.source_trust({'source': 'NHK政治', 'title': 'x'}), 1.0)
+        # Yahoo! は見出し末尾の配信元で判定
+        self.assertEqual(app.source_trust({'source': 'Yahoo! 経済', 'title': '米経常赤字39％増(共同通信)'}), 1.0)
+        self.assertEqual(app.source_trust({'source': 'Yahoo! 国際', 'title': '巨大ヘビ(ニューズウィーク日本版)'}), 0.6)
+        self.assertEqual(app.source_trust({'source': 'Yahoo! 国内', 'title': '配信元なし'}), 0.7)
+        # 専門メディアは自分の分野では一次情報源
+        self.assertEqual(app.source_trust({'source': 'ITmedia', 'title': 'x'}, '経済'), 0.6)
+        self.assertEqual(app.source_trust({'source': 'ITmedia', 'title': 'x'}, 'IT・テック'), 1.0)
+
+    def test_title_specificity(self):
+        concrete = app.title_specificity('ファミマ印刷情報漏えいか　最大36万件、不正アクセス(共同通信)')
+        vague = app.title_specificity('スナップスペックは悲惨だ')
+        self.assertGreater(concrete, 0.8)
+        self.assertLess(vague, 0.4)
+        self.assertLess(app.title_specificity('民家に侵入しようとした巨大ヘビ...まさかの事態に'), 0.5)
+
+    def test_pick_lead_prefers_important_over_newest(self):
+        now = 1_000_000.0
+        arts = [
+            {'title': 'スナップスペックは悲惨だ', 'source': 'The Verge（翻訳）', 'ts': now - 60, 'link': 'a'},
+            {'title': '鴻海がNVIDIA製半導体の横流し疑いで子会社の従業員全員を解雇', 'source': 'GIGAZINE',
+             'ts': now - 3600, 'link': 'b'},
+            {'title': '新型スマホを発表', 'source': 'ITmedia', 'ts': now - 7200, 'link': 'c'},
+        ]
+        out, info = app.pick_lead(arts, {}, now, 'IT・テック')
+        self.assertEqual([a['link'] for a in out], ['b', 'a', 'c'])   # 先頭だけ入れ替え、他は新しい順のまま
+        self.assertEqual(info['title'], arts[1]['title'])
+        self.assertIn('trust', info)
+
+    def test_coverage_boosts_big_story(self):
+        now = 1_000_000.0
+        quake = {'title': '北海道で震度5強　津波の心配なし', 'source': 'NHK', 'ts': now - 3 * 3600, 'link': 'q'}
+        small = {'title': '県議会で予算案を可決　総額120億円', 'source': 'NHK', 'ts': now - 60, 'link': 's'}
+        others = [{'title': f'北海道で震度5強　被害状況{i}', 'source': 'X', 'ts': now, 'link': f'o{i}'} for i in range(5)]
+        cov = app.coverage_counts({'主要': [small, quake], '国内・社会': others})
+        self.assertEqual(cov[id(quake)], 5)
+        out, _ = app.pick_lead([small, quake], cov, now, '主要')
+        self.assertEqual(out[0]['link'], 'q')   # 3時間前でも、多くの社が報じている出来事を先頭に
+
+    def test_too_old_does_not_win(self):
+        now = 1_000_000.0
+        old = {'title': '日銀が1.5%に利上げ　17年ぶり水準', 'source': 'NHK経済', 'ts': now - 30 * 3600, 'link': 'old'}
+        new = {'title': '大手銀行が預金金利を0.3%に引き上げ', 'source': 'NHK経済', 'ts': now - 600, 'link': 'new'}
+        out, _ = app.pick_lead([new, old], {}, now, '経済')
+        self.assertEqual(out[0]['link'], 'new')
+
+    def test_single_article_untouched(self):
+        self.assertEqual(app.pick_lead([{'title': 'x'}], {}, 0.0), ([{'title': 'x'}], None))
+
+
 class OrigTitleTemplateTest(unittest.TestCase):
     def setUp(self):
         self._saved = (app._cache, app._cache_ts, app._enqueue_missing_ogp, app._prefetch_ogp)
@@ -609,6 +664,7 @@ class OrigTitleTemplateTest(unittest.TestCase):
     def test_original_title_shown(self):
         html = app.app.test_client().get('/').get_data(as_text=True)
         self.assertIn('<div class="art-orig" lang="en">The Snap Specs are a disaster</div>', html)
+        self.assertIn('lead', app.app.test_client().get('/health').get_json())
 
 
 if __name__ == '__main__':

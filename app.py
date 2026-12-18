@@ -185,6 +185,7 @@ _GEMINI_MODELS = [m.strip() for m in os.environ.get('GEMINI_MODELS', '').split('
     or ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite', 'gemini-3.8-flash']
 _ai_last_model: str = ''   # 直近の生成に実際に使われたモデル（/health で公開）
 _ai_last_source: str = ''  # 直近に表示した要約の出所（gemini / template_*）
+_lead_info: dict = {}   # カテゴリごとの先頭記事の選定内訳（/health で公開。調整用）
 _ai_last_fallback: dict = {}  # 直近のフォールバック {source, reason, at}（/health で公開。原因調査用）
 _ai_model_errors: dict = {}  # モデル → 直近の失敗理由（/health で公開。キーは含めない）
 
@@ -975,6 +976,98 @@ def event_groups(articles: list, th: int = EVENT_MIN_SHARED) -> list:
     return ids
 
 
+# ─── カテゴリ先頭記事の重要度スコア ─────────────────────────────────
+# 先頭（＝トップ表示・要約下のカテゴリ別カード）は、単に最新の記事ではなく
+# 「鮮度・ソースの信頼度・見出しの具体性・話題性（他記事での重複）」の合計で選ぶ。
+# 2番目以降は従来どおり公開日時の降順（新着を見落とさないため）。Gemini は使わない。
+LEAD_POOL = 10          # 先頭候補にする上位件数（新しい順）
+LEAD_W = {'fresh': 1.0, 'trust': 0.8, 'specific': 0.6, 'coverage': 1.0}
+LEAD_TRANSLATED_PENALTY = 0.4   # 機械翻訳の見出しは不自然なことがあるので減点
+
+# 一次報道・通信社・大手報道機関 = 1.0 / 専門メディア・雑誌・海外ニュース = 0.6（未登録は 0.7）
+_TRUST_HIGH = ('NHK', '共同通信', '時事通信', '朝日新聞', '毎日新聞', '読売新聞', '産経新聞', '日本経済新聞', '日経',
+               'TBS', 'テレビ朝日', 'ANN', 'FNN', '日テレ', 'Bloomberg', 'BBC', 'AFP', 'CNN', 'ロイター', 'Reuters')
+_TRUST_MID = ('ITmedia', '日経クロステック', '日経ビジネス', '東洋経済', 'CNET', 'Impress', 'Wired', 'DW News',
+              'ABC Australia', 'sorae', 'ダイヤモンド', 'プレジデント', '財経新聞', 'GIGAZINE', 'The Verge',
+              '現代ビジネス', 'ナショナル ジオグラフィック', 'ニューズウィーク', 'マカオ新聞')
+# その分野の専門メディアは、そのカテゴリ内では一次情報源として扱う（IT の先頭が経済ニュースの翻訳に負けないように）
+_TRUST_DOMAIN = {
+    'IT・テック': ('ITmedia', '日経クロステック', 'CNET', 'Impress', 'Wired', 'GIGAZINE'),
+    '文化・科学': ('sorae', 'ナショナル ジオグラフィック'),
+    '経済':       ('日経ビジネス', '東洋経済'),
+}
+_ATTRIB_RE = re.compile(r'[（(]((?:[^（）()]|[（(][^（）()]*[)）]){1,40})[)）]\s*$')   # Yahoo! の末尾「(共同通信)」
+_OPINION_RE = re.compile(r'[?？]\s*$|とは|なぜ|悲惨|魅力的|〈目撃〉|衝撃|まさかの|驚き|話題に')
+_DIGIT_RE = re.compile(r'[0-9０-９]')
+
+
+def source_trust(a: dict, category: str = '') -> float:
+    """配信元の信頼度。Yahoo! などの集約サイトは見出し末尾の配信元（共同通信 等）で判定する"""
+    src = a.get('source', '')
+    m = _ATTRIB_RE.search(a.get('title', ''))
+    names = ([m.group(1)] if m and 'Yahoo' in src else []) + [src]
+    for name in names:
+        if any(k in name for k in _TRUST_DOMAIN.get(category, ())):
+            return 1.0
+        if any(k in name for k in _TRUST_HIGH):
+            return 1.0
+        if any(k in name for k in _TRUST_MID):
+            return 0.6
+    return 0.7
+
+
+def title_specificity(title: str) -> float:
+    """見出しの具体性（0〜1）。数字・固有名詞らしい語・適度な長さで加点、感想・煽り表現で減点"""
+    t = _TRAILING_SRC_RE.sub('', title or '')
+    sc = 0.0
+    if _DIGIT_RE.search(t):
+        sc += 0.35                                   # 金額・人数・日付など
+    if 16 <= len(t) <= 60:
+        sc += 0.35                                   # 短すぎる見出しは中身が乏しい
+    if re.search(r'[一-龥]{4,}|[ァ-ヴー]{4,}|[A-Z][A-Za-z]{2,}', t):
+        sc += 0.3                                    # 固有名詞・専門語らしい語
+    if _OPINION_RE.search(t):
+        sc -= 0.5
+    return max(0.0, min(1.0, sc))
+
+
+def coverage_counts(result: dict) -> dict:
+    """記事ごとの話題性 = 同じ記事として畳んだ件数 ＋ ビルド全体で同じ出来事を報じた他の記事数（id(記事) → 件数）"""
+    items = [(a, title_grams(a.get('title', ''))) for arts in result.values() for a in arts]
+    out = {}
+    for i, (a, g) in enumerate(items):
+        n = sum(1 for j, (_b, h) in enumerate(items) if j != i and shared_tokens(g, h) >= EVENT_MIN_SHARED)
+        out[id(a)] = n + len(a.get('related') or [])
+    return out
+
+
+def lead_score(a: dict, coverage: int, now: float, category: str = '') -> dict:
+    """先頭選定のスコアと内訳（health.json で確認できるよう内訳も返す）"""
+    import math
+    age_h = max(0.0, (now - (a.get('ts') or now)) / 3600)
+    parts = {
+        'fresh':    math.exp(-age_h / 6),                     # 6時間で約0.37
+        'trust':    source_trust(a, category),
+        'specific': title_specificity(a.get('title', '')),
+        'coverage': min(1.0, math.log2(1 + coverage) / 3),    # 7件で頭打ち
+    }
+    total = sum(LEAD_W[k] * v for k, v in parts.items())
+    if '（翻訳）' in a.get('source', ''):
+        total -= LEAD_TRANSLATED_PENALTY
+    return {'score': round(total, 3), **{k: round(v, 2) for k, v in parts.items()}}
+
+
+def pick_lead(articles: list, coverage: dict, now: float, category: str = '',
+              pool: int = LEAD_POOL) -> tuple[list, dict | None]:
+    """上位 pool 件から最もスコアの高い記事を先頭に移す（他の並びは保つ）。(並べ替え後, 選定内訳) を返す"""
+    if len(articles) < 2:
+        return articles, None
+    scored = [(lead_score(a, coverage.get(id(a), 0), now, category), i) for i, a in enumerate(articles[:pool])]
+    best, bi = max(scored, key=lambda x: (x[0]['score'], -x[1]))   # 同点なら新しい方
+    lead = articles[bi]
+    return [lead] + articles[:bi] + articles[bi + 1:], {'title': lead.get('title', '')[:60], **best}
+
+
 def _norm_link(link: str) -> str:
     """重複判定用にURLを正規化（クエリ・フラグメント・末尾スラッシュ・http/httpsの差を無視）"""
     p = urllib.parse.urlsplit(link or '')
@@ -1090,6 +1183,12 @@ def get_all_news() -> dict:
     result = dedupe_across_categories(result, idf)   # カテゴリ横断の同一記事を除去（リンク一致＋ほぼ同じ見出し）
     result = {c: fold_duplicates(arts, idf) for c, arts in result.items()}   # 他社の同じ記事を代表1件に畳む
     # 上位7件で「同一ソース2件まで」「同一イベント（地震の続報群など）2件まで」を同時に満たすよう並べ替え
+    # 先頭記事を重要度スコアで選ぶ（diversify は先頭をそのまま残すので、その前に行う）
+    global _lead_info
+    cov, now = coverage_counts(result), time.time()
+    _lead_info = {}
+    for c in list(result):
+        result[c], _lead_info[c] = pick_lead(result[c], cov, now, c)
     result = {c: diversify(arts, events=event_groups(arts)) for c, arts in result.items()}
     _cache = result
     _cache_ts = time.time()
@@ -3091,6 +3190,7 @@ def health():
         # フィード別の死活。state: ok / stale(更新停止) / empty(404等・0件) / error(例外)
         'feeds_total': len(feeds),
         'feeds_unhealthy': unhealthy,
+        'lead': _lead_info,   # 各カテゴリの先頭記事とスコア内訳
         'feeds': feeds,
     })
 
