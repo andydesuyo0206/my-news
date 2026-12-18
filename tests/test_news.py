@@ -384,6 +384,7 @@ class GeminiTranslateTest(unittest.TestCase):
         self.assertEqual(r['IT・テック'][0]['title'], '半導体ブーム')
         self.assertNotIn('_needs_trans', a)
         self.assertEqual(app._trans_cache['Rates rise'], '金利上昇')   # 次回ビルドへ引き継ぐ
+        self.assertEqual(a['orig_title'], 'Rates rise')               # 原文の見出しを併記用に残す
 
     def test_count_mismatch_keeps_original(self):
         self._stub('["金利上昇"]')
@@ -589,6 +590,25 @@ class RelatedTemplateTest(unittest.TestCase):
         html = app.app.test_client().get('/').get_data(as_text=True)
         self.assertIn('他1件の関連記事', html)
         self.assertIn('href="https://ex.jp/rel"', html)
+
+class OrigTitleTemplateTest(unittest.TestCase):
+    def setUp(self):
+        self._saved = (app._cache, app._cache_ts, app._enqueue_missing_ogp, app._prefetch_ogp)
+        app._enqueue_missing_ogp = lambda *a, **k: None
+        app._prefetch_ogp = lambda *a, **k: None
+        now = time.time()
+        art = {'title': 'スナップスペックは悲惨だ', 'orig_title': 'The Snap Specs are a disaster',
+               'link': 'https://ex.jp/v', 'summary': '', 'published': '2026/01/01(Thu) 00:00',
+               'ts': now - 60, 'source': 'The Verge（翻訳）', 'image': ''}
+        app._cache = {c: [art] for c in app.FEEDS}
+        app._cache_ts = now
+
+    def tearDown(self):
+        app._cache, app._cache_ts, app._enqueue_missing_ogp, app._prefetch_ogp = self._saved
+
+    def test_original_title_shown(self):
+        html = app.app.test_client().get('/').get_data(as_text=True)
+        self.assertIn('<div class="art-orig" lang="en">The Snap Specs are a disaster</div>', html)
 
 
 if __name__ == '__main__':

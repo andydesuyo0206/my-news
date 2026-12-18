@@ -381,6 +381,8 @@
       background: #f0ede7; border-radius: 2px; padding: 1px 6px;
     }
     .art-time { font-size: .6rem; color: var(--muted-lt); white-space: nowrap; }
+    /* 翻訳記事の原文見出し（訳が不自然なときに意味を確かめられるように） */
+    .art-orig { font-size: .66rem; color: var(--muted-lt); margin-top: 2px; line-height: 1.45; }
     /* 同じ出来事を報じた他社の記事（代表記事の下に折りたたみ） */
     .art-rel { margin-top: 4px; font-size: .68rem; color: var(--muted); }
     .art-rel summary { cursor: pointer; display: inline-block; color: var(--accent); }
@@ -894,7 +896,7 @@
           {% for art in main_arts[:5] %}
             <div class="art" data-href="{{ art.link }}">
               <div class="art-body">
-                <div class="art-title">{{ art.title }}</div>
+                <div class="art-title">{{ art.title }}</div>{% if art.orig_title %}<div class="art-orig" lang="en">{{ art.orig_title }}</div>{% endif %}
                 {% if art.summary %}<div class="art-summary">{{ art.summary }}</div>{% endif %}
                 <div class="art-meta">
                   <span class="art-src">{{ art.source }}</span>
@@ -915,7 +917,7 @@
         {% if arts %}{% for art in arts[:7] %}
           <div class="art" data-href="{{ art.link }}">
             <div class="art-body">
-              <div class="art-title">{{ art.title }}</div>
+              <div class="art-title">{{ art.title }}</div>{% if art.orig_title %}<div class="art-orig" lang="en">{{ art.orig_title }}</div>{% endif %}
               {% if art.summary %}<div class="art-summary">{{ art.summary }}</div>{% endif %}
               <div class="art-meta">
                 <span class="art-src">{{ art.source }}</span>
@@ -935,7 +937,7 @@
         {% if arts %}{% for art in arts[:7] %}
           <div class="art" data-href="{{ art.link }}">
             <div class="art-body">
-              <div class="art-title">{{ art.title }}</div>
+              <div class="art-title">{{ art.title }}</div>{% if art.orig_title %}<div class="art-orig" lang="en">{{ art.orig_title }}</div>{% endif %}
               {% if art.summary %}<div class="art-summary">{{ art.summary }}</div>{% endif %}
               <div class="art-meta">
                 <span class="art-src">{{ art.source }}</span>
@@ -955,7 +957,7 @@
         {% if arts %}{% for art in arts[:7] %}
           <div class="art" data-href="{{ art.link }}">
             <div class="art-body">
-              <div class="art-title">{{ art.title }}</div>
+              <div class="art-title">{{ art.title }}</div>{% if art.orig_title %}<div class="art-orig" lang="en">{{ art.orig_title }}</div>{% endif %}
               {% if art.summary %}<div class="art-summary">{{ art.summary }}</div>{% endif %}
               <div class="art-meta">
                 <span class="art-src">{{ art.source }}</span>
@@ -975,7 +977,7 @@
         {% if arts %}{% for art in arts[:7] %}
           <div class="art" data-href="{{ art.link }}">
             <div class="art-body">
-              <div class="art-title">{{ art.title }}</div>
+              <div class="art-title">{{ art.title }}</div>{% if art.orig_title %}<div class="art-orig" lang="en">{{ art.orig_title }}</div>{% endif %}
               {% if art.summary %}<div class="art-summary">{{ art.summary }}</div>{% endif %}
               <div class="art-meta">
                 <span class="art-src">{{ art.source }}</span>
@@ -995,7 +997,7 @@
         {% if arts %}{% for art in arts[:7] %}
           <div class="art" data-href="{{ art.link }}">
             <div class="art-body">
-              <div class="art-title">{{ art.title }}</div>
+              <div class="art-title">{{ art.title }}</div>{% if art.orig_title %}<div class="art-orig" lang="en">{{ art.orig_title }}</div>{% endif %}
               {% if art.summary %}<div class="art-summary">{{ art.summary }}</div>{% endif %}
               <div class="art-meta">
                 <span class="art-src">{{ art.source }}</span>
@@ -1015,7 +1017,7 @@
         {% if arts %}{% for art in arts[:6] %}
           <div class="art" data-href="{{ art.link }}">
             <div class="art-body">
-              <div class="art-title">{{ art.title }}</div>
+              <div class="art-title">{{ art.title }}</div>{% if art.orig_title %}<div class="art-orig" lang="en">{{ art.orig_title }}</div>{% endif %}
               {% if art.summary %}<div class="art-summary">{{ art.summary }}</div>{% endif %}
               <div class="art-meta">
                 <span class="art-src">{{ art.source }}</span>

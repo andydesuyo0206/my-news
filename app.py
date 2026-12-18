@@ -795,6 +795,8 @@ def fetch_feed(source: str, url: str, category: str = '') -> list:
             ja = _translate_lines(payload)
             for i, a in enumerate(articles):
                 if a['title'] in _trans_cache and (not a['summary'] or a['summary'] in _trans_cache):
+                    if ja[i] and ja[i] != a['title']:
+                        a['orig_title'] = a['title']   # 原文の見出し（不自然な訳の確認用に併記する）
                     a['title']   = ja[i] or a['title']
                     a['summary'] = ja[n + i] or a['summary']
                     a['source']  = f'{source}（翻訳）'
@@ -861,6 +863,8 @@ def translate_pending_with_gemini(result: dict) -> None:
     for a in pending:
         t, sm = a['title'], a['summary']
         if t in _trans_cache and (not sm or sm in _trans_cache):
+            if _trans_cache[t] != t:
+                a['orig_title'] = t
             a['title']   = _trans_cache[t]
             a['summary'] = _trans_cache.get(sm, sm)
             a['source']  = f"{a['_src_name']}（翻訳）"
