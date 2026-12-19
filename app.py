@@ -185,6 +185,7 @@ _GEMINI_MODELS = [m.strip() for m in os.environ.get('GEMINI_MODELS', '').split('
     or ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite', 'gemini-3.8-flash']
 _ai_last_model: str = ''   # 直近の生成に実際に使われたモデル（/health で公開）
 _ai_last_source: str = ''  # 直近に表示した要約の出所（gemini / template_*）
+_demoted: dict = {}     # カテゴリ外として末尾へ回した件数（/health で公開）
 _lead_info: dict = {}   # カテゴリごとの先頭記事の選定内訳（/health で公開。調整用）
 _ai_last_fallback: dict = {}  # 直近のフォールバック {source, reason, at}（/health で公開。原因調査用）
 _ai_model_errors: dict = {}  # モデル → 直近の失敗理由（/health で公開。キーは含めない）
@@ -482,7 +483,7 @@ def _fetch_ogp(url: str) -> None:
         for pat in _OGP_RE:
             m = pat.search(html)
             if m:
-                img = m.group(1).strip()
+                img = clean_image_url(m.group(1))
                 break
         # og:image:width が取得できた場合、小さすぎる画像（アイコン等）を除外
         if img:
@@ -557,6 +558,19 @@ def _enqueue_missing_ogp(news: dict, limit: int = 30) -> None:
 
 
 # ─── RSSエントリ画像取得 ──────────────────────────────────────────
+
+def clean_image_url(url: str) -> str:
+    """配信元の画像URLの崩れを直す。
+    例: TBS の 'https://newsdig.ismcdn.jphttps://newsdig.ismcdn.jp/mwimgs/...'（ホストの二重連結）→ 後ろの完全なURLを採用。
+    http(s) 以外・空は ''（カテゴリ別タイルで代替）"""
+    url = (url or '').strip()
+    starts = [m.start() for m in re.finditer(r'https?://', url)]
+    if len(starts) > 1:
+        url = url[starts[-1]:]
+    if url.startswith('//'):
+        url = 'https:' + url
+    return url if url.startswith(('http://', 'https://')) else ''
+
 
 def get_entry_image(entry) -> str:
     """feedparserエントリから画像URLを取り出す（NHK/Yahoo等の各種フォーマット対応）"""
@@ -775,7 +789,7 @@ def fetch_feed(source: str, url: str, category: str = '') -> list:
             raw     = entry.get('summary', entry.get('description', ''))
             summary = strip_html(raw)
             title   = entry.get('title', '（タイトルなし）')
-            image   = get_entry_image(entry)
+            image   = clean_image_url(get_entry_image(entry))
             # RSS に画像がなければ OGP バックグラウンド取得に任せる
             # （Pixabay は内容と無関係な画像＋URL失効があるため記事には使わない）
             pub = fmt_published(entry)
@@ -1057,12 +1071,57 @@ def lead_score(a: dict, coverage: int, now: float, category: str = '') -> dict:
     return {'score': round(total, 3), **{k: round(v, 2) for k, v in parts.items()}}
 
 
+# ─── カテゴリ外の記事（カテゴリ汚染）を後ろへ回す ─────────────────────
+# 経済・文化の雑誌系フィード（ダイヤモンドOL・東洋経済・現代ビジネス・Yahoo!経済の提携誌 等）は
+# 生活・自己啓発・ファッション・芸能の記事も配信するため、カテゴリ上位から外す（捨てずに末尾へ）。
+_OFF_TOPIC = {
+    '経済': re.compile(r'片づけ|片付け|就活|帰国子女|うつ病|模試|受験|恋愛|婚活|結婚|離婚|子育て|育児|ダイエット|睡眠|'
+                       r'健康法|老後の|移住|住みたい街|レシピ|グルメ|温泉|占い|開運|ジュエリー|ファッション|コーデ|'
+                       r'ホリデーシーズン|ギフトガイド|紅白|アイドル|ボックスオフィス|興行収入|GQ JAPAN|VOGUE|ELLE|'
+                       r'試乗|燃費|乗ってみた|新型車'),
+    # 災害の速報・備えの記事は、政府・官邸の語を含んでも政治欄の上位に置かない（全政治フィード共通）
+    '政治': _POLITICS_EXCLUDE_RE,
+    '文化・科学': re.compile(r'老後|移住|住みたい街|値上げ|料金|事件|死刑|判決|逮捕|詐欺|被告|就活|婚活|'
+                         r'難読|読めますか|クイズ|心理テスト|占い'),
+    'IT・テック': re.compile(r'ギフトガイド|ギフト ガイド|ホリデーギフト'),
+}
+
+
+def demote_off_topic(category: str, articles: list) -> tuple[list, int]:
+    """カテゴリ外と判定した記事を（順序を保って）末尾へ。(並べ替え後, 件数) を返す"""
+    pat = _OFF_TOPIC.get(category)
+    if not pat:
+        return articles, 0
+    on, off = [], []
+    for a in articles:
+        (off if pat.search(_TRAILING_SRC_RE.sub('', a.get('title', '')) + ' ' + _ATTRIB_TAIL(a)) else on).append(a)
+    return on + off, len(off)
+
+
+def _ATTRIB_TAIL(a: dict) -> str:
+    """Yahoo! の末尾の配信元（GQ JAPAN 等）も判定に使う"""
+    m = _ATTRIB_RE.search(a.get('title', ''))
+    return m.group(1) if m else ''
+
+
+LEAD_REPEAT_PENALTY = 0.8   # 他カテゴリの先頭と同じ出来事の記事は先頭にしにくくする（要約下のカードの重複回避）
+# 先頭を決める順（重要なカテゴリから）。主要は要約下のカードに出ないので重複判定の対象外
+LEAD_ORDER = ['政治', '経済', '国際', '国内・社会', 'IT・テック', '文化・科学']
+
+
 def pick_lead(articles: list, coverage: dict, now: float, category: str = '',
-              pool: int = LEAD_POOL) -> tuple[list, dict | None]:
+              pool: int = LEAD_POOL, avoid: list | None = None) -> tuple[list, dict | None]:
     """上位 pool 件から最もスコアの高い記事を先頭に移す（他の並びは保つ）。(並べ替え後, 選定内訳) を返す"""
     if len(articles) < 2:
         return articles, None
-    scored = [(lead_score(a, coverage.get(id(a), 0), now, category), i) for i, a in enumerate(articles[:pool])]
+    scored = []
+    for i, a in enumerate(articles[:pool]):
+        sc = lead_score(a, coverage.get(id(a), 0), now, category)
+        if avoid:
+            g = title_grams(a.get('title', ''))
+            if any(shared_tokens(g, x) >= EVENT_MIN_SHARED for x in avoid):
+                sc = {**sc, 'score': round(sc['score'] - LEAD_REPEAT_PENALTY, 3), 'repeat': True}
+        scored.append((sc, i))
     best, bi = max(scored, key=lambda x: (x[0]['score'], -x[1]))   # 同点なら新しい方
     lead = articles[bi]
     return [lead] + articles[:bi] + articles[bi + 1:], {'title': lead.get('title', '')[:60], **best}
@@ -1082,6 +1141,8 @@ def load_interests(path: str = INTERESTS_FILE) -> list:
     try:
         with open(path, encoding='utf-8') as f:
             themes = json.load(f).get('themes', [])
+        global _INTEREST_HOME
+        _INTEREST_HOME = {t['label']: set(t.get('home') or []) for t in themes if t.get('label')}
         return [(t['label'], re.compile(t['pattern']), re.compile(t['exclude']) if t.get('exclude') else None,
                  set(t['categories']) if t.get('categories') else None)
                 for t in themes if t.get('label') and t.get('pattern')]
@@ -1092,6 +1153,8 @@ def load_interests(path: str = INTERESTS_FILE) -> list:
         return []
 
 
+_INTEREST_HOME: dict = {}   # テーマ → 本来のカテゴリ（「あなた向け」の選定で加点）
+FOR_YOU_HOME_BONUS = 0.6
 _INTERESTS = load_interests()
 
 
@@ -1109,8 +1172,12 @@ def match_interest(title: str, category: str = '', interests: list | None = None
 
 def pick_for_you(news: dict, now: float, limit: int = FOR_YOU_MAX) -> list:
     """関心テーマに一致した記事から、重要度（lead_score）の高い順に、各テーマ1件まで最大 limit 件。
-    各カテゴリの先頭（要約下のカードで既に出ている記事）は除き、同じ記事は重複させない"""
-    leads = {(arts[0].get('link') if arts else None) for arts in news.values()}
+    - テーマ本来のカテゴリの記事を加点（例：中国の対日感情記事で「アニメ」が出てくるだけの国際記事より、
+      文化・IT の新作アニメ記事を優先）
+    - 各カテゴリの先頭（要約下のカードで既に出ている記事）と、それと同じ出来事の記事は除く（上部で同じ話題を重ねない）"""
+    lead_arts = [arts[0] for arts in news.values() if arts]
+    leads = {a.get('link') for a in lead_arts}
+    lead_grams = [title_grams(a.get('title', '')) for a in lead_arts]
     cands, seen = [], set()
     for cat, arts in news.items():
         for a in arts:
@@ -1119,8 +1186,14 @@ def pick_for_you(news: dict, now: float, limit: int = FOR_YOU_MAX) -> list:
                 continue
             if now - (a.get('ts') or 0) > FOR_YOU_FRESH_HOURS * 3600:
                 continue
+            g = title_grams(a.get('title', ''))
+            if any(shared_tokens(g, lg) >= EVENT_MIN_SHARED for lg in lead_grams):
+                continue
             seen.add(link)
-            cands.append((lead_score(a, a.get('coverage', 0), now, cat)['score'], a))
+            sc = lead_score(a, a.get('coverage', 0), now, cat)['score']
+            if cat in _INTEREST_HOME.get(a['interest'], ()):
+                sc += FOR_YOU_HOME_BONUS
+            cands.append((sc, a))
     cands.sort(key=lambda x: x[0], reverse=True)
     out, used = [], set()
     for _sc, a in cands:
@@ -1252,10 +1325,21 @@ def get_all_news() -> dict:
     global _lead_info
     cov, now = coverage_counts(result), time.time()
     _lead_info = {}
+    _demoted.clear()
     for c in list(result):
         for a in result[c]:
             a['coverage'] = cov.get(id(a), 0)   # 「あなた向け」枠の重要度計算でも使う
-        result[c], _lead_info[c] = pick_lead(result[c], cov, now, c)
+        result[c], n_off = demote_off_topic(c, result[c])
+        if n_off:
+            _demoted[c] = n_off
+    chosen: list = []   # 先に決めたカテゴリ先頭の見出しトークン
+    for c in sorted(result, key=lambda c: LEAD_ORDER.index(c) if c in LEAD_ORDER else len(LEAD_ORDER)):
+        n_on = len(result[c]) - _demoted.get(c, 0)   # カテゴリ外の記事は先頭候補にしない
+        head, info = pick_lead(result[c][:n_on], cov, now, c, avoid=chosen if c in LEAD_ORDER else None)
+        result[c] = head + result[c][n_on:]
+        _lead_info[c] = info
+        if c in LEAD_ORDER and head:
+            chosen.append(title_grams(head[0].get('title', '')))
     result = {c: diversify(arts, events=event_groups(arts)) for c, arts in result.items()}
     _cache = result
     _cache_ts = time.time()
@@ -3265,6 +3349,7 @@ def health():
         'feeds_total': len(feeds),
         'feeds_unhealthy': unhealthy,
         'lead': _lead_info,   # 各カテゴリの先頭記事とスコア内訳
+        'off_topic_demoted': _demoted,   # カテゴリ外として末尾へ回した件数
         'feeds': feeds,
     })
 

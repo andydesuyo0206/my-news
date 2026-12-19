@@ -758,6 +758,27 @@ class MorningEditionTest(unittest.TestCase):
         self.assertIn('href="morning.html"', latest)            # 最新版から朝刊版へ切り替えられる
         self.assertIn('stale-notice', latest)
 
+    def test_morning_refreshes_old_ai_summary_and_restores_on_failure(self):
+        client = app.app.test_client()
+        saved = (app.GEMINI_KEY, app._call_claude, app._ai_batch_cache, app._ai_batch_ts, app._save_ai_cache_to_disk)
+        try:
+            app.GEMINI_KEY = 'test'
+            app._save_ai_cache_to_disk = lambda: None
+            app._call_claude = lambda *a, **k: ''   # 再生成は失敗する
+            news = self._set_news(['朝の記事A'], time.time() - 60)
+            old = {'overview': {'summary': '4時の古いAI要約。', 'themes': [], 'source': 'gemini', 'highlights': []},
+                   'shasetsu': {'text': 'x', 'label': 'AIによる分析', 'article': None}, 'picks': [],
+                   'meta': {'model': 'm', 'generated_at': int(time.time() - 3 * 3600)}}
+            app._ai_batch_cache, app._ai_batch_ts = old, time.time() - 3 * 3600
+            self.bs.build_editions(client, news, self.dt(6, 31))
+            with open(os.path.join(self.bs.OUT_DIR, 'morning.html'), encoding='utf-8') as f:
+                m = f.read()
+            self.assertIn('4時の古いAI要約。', m)            # 失敗時は見出しの羅列ではなく前回のAI要約で確定
+            self.assertIn('下の紙面は 12/19 6:31 確定のまま', m)   # 速報枠だけ随時更新と明示
+        finally:
+            (app.GEMINI_KEY, app._call_claude, app._ai_batch_cache, app._ai_batch_ts,
+             app._save_ai_cache_to_disk) = saved
+
     def test_no_morning_yet(self):
         client = app.app.test_client()
         news = self._set_news(['深夜の記事'], time.time())
@@ -864,6 +885,70 @@ class LayoutTest(TemplateInjectionTest):
                                        '<!-- きょうのことば -->', '<!-- 余白コラム -->')]
         self.assertTrue(all(i >= 0 for i in idx))
         self.assertEqual(idx, sorted(idx))
+
+
+class QaFixesTest(unittest.TestCase):
+    """2026-12-19 朝刊版の品質チェックで見つかった問題の再発防止"""
+
+    def test_clean_image_url(self):
+        self.assertEqual(app.clean_image_url('https://newsdig.ismcdn.jphttps://newsdig.ismcdn.jp/mwimgs/a.jpg'),
+                         'https://newsdig.ismcdn.jp/mwimgs/a.jpg')   # TBS のホスト二重連結
+        self.assertEqual(app.clean_image_url('//cdn.example.com/a.jpg'), 'https://cdn.example.com/a.jpg')
+        self.assertEqual(app.clean_image_url('javascript:alert(1)'), '')
+        self.assertEqual(app.clean_image_url(''), '')
+
+    def test_ai_keyword_before_japanese(self):
+        # Python の \b は日本語も単語文字とみなすため「AI関連」「AIが」に効かなかった（★テクノロジーが0件）
+        self.assertEqual(app.match_interest('米商務省 AI関連日本企業3社などを輸出規制対象に追加', '経済'), 'テクノロジー')
+        self.assertEqual(app.match_interest('AIが向上し、反動が悪化した年', 'IT・テック'), 'テクノロジー')
+        self.assertEqual(app.match_interest('ドンキ「majica」に不正アクセス、顧客情報約75万件流出', 'IT・テック'), 'テクノロジー')
+        self.assertEqual(app.match_interest('AIRDO が増便', 'IT・テック'), '')
+        self.assertEqual(app.match_interest('セルビアとEUは新たなページ', '国際'), '欧州・国際')
+
+    def test_for_you_prefers_home_category_and_skips_lead_topic(self):
+        now = 1_000_000.0
+        def a(title, link, interest, src='NHK'):
+            return {'title': title, 'link': link, 'source': src, 'ts': now - 600, 'interest': interest}
+        news = {
+            '経済': [a('日銀が政策金利1.5%への引き上げ決定', 'L1', '投資・経済'),
+                     a('日銀 植田総裁 政策金利1.5%へ引き上げ AI投資失速を警戒', 'boj2', '投資・経済'),
+                     a('NY株が反発 ハイテク株に買い', 'ny', '投資・経済')],
+            '国際': [a('先頭の国際記事', 'L2', ''),
+                     a('〈2000人調査〉中国の対日感情 頼みの綱は「アニメ」', 'cn', 'アニメ・音楽', '共同通信')],
+            'IT・テック': [a('先頭のIT記事', 'L3', ''), a('2027年冬開始の新作アニメ一覧', 'anime', 'アニメ・音楽', 'GIGAZINE')],
+        }
+        links = [x['link'] for x in app.pick_for_you(news, now)]
+        self.assertIn('anime', links)       # 本来のカテゴリ（IT/文化）の新作アニメ記事を優先
+        self.assertNotIn('cn', links)       # 「アニメ」が出てくるだけの国際記事より下
+        self.assertNotIn('boj2', links)     # 先頭（日銀利上げ）と同じ出来事は重ねない
+        self.assertIn('ny', links)
+
+    def test_off_topic_goes_to_tail(self):
+        arts = [{'title': t, 'source': s_} for t, s_ in [
+            ('最短3日で家が激変！ 片づけのプロが教える、絶対にやってはいけない順番', 'ダイヤモンドOL'),
+            ('日銀が政策金利1.5%への引き上げ決定', '東洋経済'),
+            ('クラシックな意匠にモダンさを効かせるセリーヌ──装いに輝きを。(GQ JAPAN)', 'Yahoo! 経済'),
+            ('ユニクロ絶好調　「売上高10兆円」が視野に', 'Yahoo! 経済')]]
+        out, n = app.demote_off_topic('経済', arts)
+        self.assertEqual(n, 2)
+        self.assertEqual([x['title'][:4] for x in out], ['日銀が政', 'ユニクロ', '最短3日', 'クラシッ'])
+        self.assertEqual(len(out), 4)   # 捨てない
+        out, n = app.demote_off_topic('政治', [{'title': '真冬の地震で「後発地震注意情報」　しっかり備えて'},
+                                             {'title': '政府 安保3文書決定'}])
+        self.assertEqual(out[0]['title'], '政府 安保3文書決定')
+        self.assertEqual(app.demote_off_topic('国際', arts)[1], 0)
+
+    def test_lead_avoids_event_already_leading_elsewhere(self):
+        now = 1_000_000.0
+        quake = {'title': '「北海道・三陸沖後発地震注意情報」とは 今年4月に続き3回目', 'source': '朝日新聞 科学',
+                 'ts': now - 600, 'link': 'q'}
+        galaxy = {'title': 'ハッブル宇宙望遠鏡が観測した「北のコールサック」暗黒星雲', 'source': 'sorae',
+                  'ts': now - 3600, 'link': 'g'}
+        avoid = [app.title_grams('「北海道・三陸沖後発地震注意情報」を発表 震度5強')]
+        out, info = app.pick_lead([quake, galaxy], {}, now, '文化・科学', avoid=avoid)
+        self.assertEqual(out[0]['link'], 'g')
+        out, _ = app.pick_lead([quake, galaxy], {}, now, '文化・科学')
+        self.assertEqual(out[0]['link'], 'q')   # 他カテゴリと重ならなければ従来どおり
 
 
 if __name__ == '__main__':

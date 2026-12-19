@@ -46,9 +46,10 @@ MORNING_HTML     = os.path.join(MORNING_DIR, 'index.html')
 MORNING_META     = os.path.join(MORNING_DIR, 'meta.json')
 MORNING_AT       = os.environ.get('MORNING_EDITION_AT') or '06:30'
 BREAKING_MAX     = 5      # 朝刊版の「朝刊以降の速報」枠の最大件数
+MORNING_AI_MAX_AGE = 3600  # 朝刊確定時、AI要約がこれより古ければ作り直す（1日1回だけ Gemini 呼び出しが増える）
 _BREAKING_RE     = re.compile(r'<!--BREAKING:START-->.*?<!--BREAKING:END-->', re.S)
 _BREAKING_TMPL   = '''<!--BREAKING:START--><section class="breaking" aria-label="朝刊以降の速報">
-  <div class="breaking-hd">⚡ 朝刊以降の速報<small>{{ updated }} 更新・最新版から</small></div>
+  <div class="breaking-hd">⚡ 朝刊以降の速報<small>この枠だけ随時更新（{{ updated }} 更新）・下の紙面は {{ fixed }} 確定のまま</small></div>
   {% if items %}<ul>{% for a in items %}<li><a href="{{ a.link }}" target="_blank" rel="noopener">{{ a.title }}</a><span class="bk-meta">{{ a.source }}・{{ a.time }}</span></li>{% endfor %}</ul>
   {% else %}<div class="bk-meta" style="margin-left:0">朝刊の確定後、新しいニュースはまだありません。</div>{% endif %}
 </section><!--BREAKING:END-->'''
@@ -116,7 +117,8 @@ def breaking_html(news: dict, morning: dict, now_jst: datetime) -> str:
     rows = [{'link': a.get('link'), 'title': a.get('title', ''), 'source': a.get('source', ''),
              'time': _hhmm(datetime.fromtimestamp(a['ts'], news_app.JST))} for a in items[:BREAKING_MAX]]
     # Flask の Jinja 環境（文字列テンプレートも自動エスケープ）で描画し、RSS 由来の文字列を無害化する
-    return news_app.app.jinja_env.from_string(_BREAKING_TMPL).render(items=rows, updated=_hhmm(now_jst))
+    return news_app.app.jinja_env.from_string(_BREAKING_TMPL).render(
+        items=rows, updated=_hhmm(now_jst), fixed=morning.get('label', ''))
 
 
 def render_page(client, edition: str, morning_label: str) -> bytes:
@@ -132,10 +134,23 @@ def build_editions(client, news: dict, now_jst: datetime) -> dict:
     """index.html（最新版）と morning.html（朝刊版）を OUT_DIR に書き出し、朝刊版の情報を返す"""
     meta = _load_json(MORNING_META)
     if is_morning_build(now_jst, meta):
+        # 朝刊の要約が数時間前（例 4:01）の記事にもとづいたまま確定しないよう、古ければ作り直す
+        age = time.time() - news_app._ai_batch_ts
+        old = (news_app._ai_batch_cache, news_app._ai_batch_ts) if news_app._ai_batch_cache else None
+        if old and age > MORNING_AI_MAX_AGE:
+            print(f'[DEBUG] build_editions: AI要約が {age / 60:.0f} 分前のため朝刊用に再生成')
+            news_app._ai_batch_ts = 0.0
+        else:
+            old = None
         meta = {'date': now_jst.date().isoformat(), 'ts': time.time(),
                 'label': f'{now_jst.month}/{now_jst.day} {_hhmm(now_jst)}',
                 'links': [a.get('link') for arts in news.values() for a in arts]}
         html = render_page(client, 'morning', meta['label'])
+        if old and news_app._ai_last_source.startswith('template'):
+            # 再生成に失敗（429 等）→ 見出しの羅列より、少し古くても AI 要約の方が有用なので元に戻す
+            print('[WARN] build_editions: 朝刊用の再生成に失敗したため、前回の AI 要約で確定')
+            news_app._ai_batch_cache, news_app._ai_batch_ts = old
+            html = render_page(client, 'morning', meta['label'])
         os.makedirs(MORNING_DIR, exist_ok=True)
         with open(MORNING_HTML, 'wb') as f:
             f.write(html)
