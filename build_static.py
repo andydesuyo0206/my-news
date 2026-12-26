@@ -73,12 +73,15 @@ def _save_json(path: str, data: dict) -> None:
 
 
 def restore_caches() -> None:
-    """前回ビルドの OGP・翻訳キャッシュを復元"""
+    """前回ビルドの OGP・翻訳・AI要約キャッシュを復元"""
     ogp = {k: v for k, v in _load_json(OGP_CACHE_FILE).items() if v}
     news_app._ogp_cache.update(ogp)
     trans = {k: v for k, v in _load_json(TRANS_CACHE_FILE).items() if v and v != k}
     news_app._trans_cache.update(trans)
-    print(f'[DEBUG] restore_caches: ogp={len(ogp)} trans={len(trans)}')
+    # AI要約もここで読み込む。毎回新しいプロセスで動くため、読み込まないと朝刊確定時の
+    # 「要約が古ければ作り直す」判定がメモリ上の空キャッシュを見てしまい、発動しない
+    ai = news_app._load_ai_cache_from_disk()
+    print(f'[DEBUG] restore_caches: ogp={len(ogp)} trans={len(trans)} ai={ai}')
 
 
 def persist_caches(news: dict) -> None:

@@ -779,6 +779,46 @@ class MorningEditionTest(unittest.TestCase):
             (app.GEMINI_KEY, app._call_claude, app._ai_batch_cache, app._ai_batch_ts,
              app._save_ai_cache_to_disk) = saved
 
+    def _build_as_new_process(self, age_sec):
+        """本番と同じく、メモリは空・前回の要約はディスクにだけある状態から朝刊を確定する。
+        戻り値：(朝刊版の HTML, Gemini の呼び出し回数)"""
+        import json
+        saved = (app.GEMINI_KEY, app._call_claude, app._ai_batch_cache, app._ai_batch_ts, app._AI_CACHE_FILE)
+        calls = []
+
+        def fake_gemini(*a, **k):
+            calls.append(1)
+            return json.dumps({'overview': '朝刊用に作り直した要約。', 'shasetsu': None, 'picks': []}, ensure_ascii=False)
+        try:
+            app.GEMINI_KEY = 'test'
+            app._call_claude = fake_gemini
+            app._AI_CACHE_FILE = os.path.join(self.tmp.name, 'ai_cache_new_process.json')
+            ts = time.time() - age_sec
+            old = {'overview': {'summary': '前回ビルドのAI要約。', 'themes': [], 'source': 'gemini', 'highlights': []},
+                   'shasetsu': {'text': 'x', 'label': 'AIによる分析', 'article': None}, 'picks': [],
+                   'meta': {'model': 'm', 'generated_at': int(ts)}}
+            with open(app._AI_CACHE_FILE, 'w', encoding='utf-8') as f:
+                json.dump({'ts': ts, 'data': old}, f, ensure_ascii=False)
+            app._ai_batch_cache, app._ai_batch_ts = {}, 0.0
+            news = self._set_news(['朝の記事A'], time.time() - 60)
+            self.bs.restore_caches()
+            self.bs.build_editions(app.app.test_client(), news, self.dt(6, 31))
+            with open(os.path.join(self.bs.OUT_DIR, 'morning.html'), encoding='utf-8') as f:
+                return f.read(), len(calls)
+        finally:
+            (app.GEMINI_KEY, app._call_claude, app._ai_batch_cache, app._ai_batch_ts, app._AI_CACHE_FILE) = saved
+
+    def test_new_process_refreshes_old_ai_summary(self):
+        html, calls = self._build_as_new_process(2 * 3600)
+        self.assertEqual(calls, 1)
+        self.assertIn('朝刊用に作り直した要約。', html)
+        self.assertNotIn('前回ビルドのAI要約。', html)
+
+    def test_new_process_keeps_recent_ai_summary(self):
+        html, calls = self._build_as_new_process(10 * 60)
+        self.assertEqual(calls, 0)                       # 1時間以内の要約は作り直さない（無料枠の節約）
+        self.assertIn('前回ビルドのAI要約。', html)
+
     def test_no_morning_yet(self):
         client = app.app.test_client()
         news = self._set_news(['深夜の記事'], time.time())
