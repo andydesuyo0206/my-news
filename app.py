@@ -14,7 +14,7 @@ import urllib.error
 import urllib.request
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 from flask import Flask, render_template, redirect
 
@@ -144,9 +144,6 @@ _kotoba_wiki_ok: dict = {}   # wiki_title → True/False（Wikipedia 存在確�
 
 # ─── Gemini API（概観・コメント生成。Render環境変数 GEMINI_API_KEY を設定） ──
 GEMINI_KEY       = os.environ.get('GEMINI_API_KEY', '')
-_ai_cache:         dict  = {}    # (旧) 概観テキストキャッシュ ※後方互換のため残置
-_ai_cache_ts:      float = 0.0
-_ai_comment_cache: dict  = {}    # (旧) 記事別コメントキャッシュ ※後方互換のため残置
 _ai_batch_cache:   dict  = {}    # 全AIコンテンツ統合キャッシュ（overview+shasetsu+picks）
 _ai_batch_ts:      float = 0.0
 _ai_batch_lock             = threading.Lock()  # 同時呼び出し防止（429対策）
@@ -1118,51 +1115,7 @@ def get_today_special() -> dict:
     return {'text': text, 'wiki_url': wiki_url}
 
 
-# ─── 今日のニュース全体像（テンプレート生成） ────────────────────────
-
-_OV_INTROS = [
-    "{date}の朝、国内外で複数の重要な動きが同時進行しています。",
-    "本日{date}のニュースを俯瞰すると、互いに連動する幾つかの潮流が見えてきます。",
-    "今朝の主要ニュースを横断すると、いくつかの共通テーマが浮かび上がります。",
-    "世界と日本が交差する{date}、多岐にわたるニュースが動いています。",
-    "{date}、政治・経済・国際それぞれの領域で、注目すべき動きが続いています。",
-]
-_OV_ECON = [
-    "経済面では、企業業績や金融政策を巡る動きが引き続き注目を集めています。",
-    "マクロ経済では、物価と金利の動向が市場参加者の関心を集めています。",
-    "金融・産業の現場では、円相場と企業収益の連動が改めて焦点となっています。",
-    "国内経済では、消費の回復ペースと賃金上昇の持続性が問われています。",
-]
-_OV_POL = [
-    "政治では、政策決定のスピードと透明性を問う声が高まっています。",
-    "国内政治では、与野党の攻防が各政策領域で続いています。",
-    "政策の現場では、複数の重要法案の行方が注目されています。",
-    "政治面では、内外からの圧力を受けながら政府の対応が試されています。",
-]
-_OV_INT = [
-    "国際情勢では、地政学的リスクが各国の経済・外交判断に影響を与えています。",
-    "世界では、複数の地域で緊張状態が続いており、日本への波及も注目されます。",
-    "外交面では、同盟国間の連携強化と新興国との関係再構築が同時進行しています。",
-    "国際社会では、多国間の利害調整が難しさを増しています。",
-]
-_OV_TECH = [
-    "テクノロジー分野では、AI・半導体を軸とした覇権争いが加速しています。",
-    "IT・デジタル領域では、規制整備と技術革新の速度差が社会課題となっています。",
-    "テック業界では、生成AIの普及に伴う産業構造の変化が続いています。",
-    "デジタル化の波は社会全体に及んでおり、制度側の追随が急がれています。",
-]
-_OV_SOC = [
-    "社会面では、少子化・人口動態に関連した政策論争が活発化しています。",
-    "生活に密着した社会課題では、格差・医療・環境を巡る議論が続いています。",
-    "国内の社会動向では、働き方と生活コストを巡る関心が高まっています。",
-]
-_OV_CLOSINGS = [
-    "各分野の動きは密接に絡み合っており、今日一日の展開に注目です。",
-    "これらの潮流は相互に影響し合っており、一つの変化が連鎖的な波及をもたらす可能性があります。",
-    "点と点がつながる瞬間を意識しながら、今日のニュースを追ってみてください。",
-    "横断的にニュースを捉えることで、今日の「時代の文脈」が見えてきます。",
-    "それぞれの動きは独立しているように見えて、深いところで繋がっています。",
-]
+# ─── 今日のニュース全体像（カテゴリ表示情報・テーマ検出） ───────────────
 
 _CAT_META = [
     ('経済',     '💹', '#d97706'),
@@ -1199,78 +1152,6 @@ def _detect_themes(news: dict) -> list[str]:
     return themes if themes else ['経済', '社会']
 
 
-def _template_summary(day: int, date_str: str, themes: list[str]) -> str:
-    """Claude 不使用時のテンプレートフォールバック"""
-    intro   = _OV_INTROS[day % len(_OV_INTROS)].format(date=date_str)
-    body: list[str] = []
-    if '経済'        in themes: body.append(_OV_ECON[day % len(_OV_ECON)])
-    if '政治'        in themes: body.append(_OV_POL[day  % len(_OV_POL)])
-    if '国際'        in themes: body.append(_OV_INT[day  % len(_OV_INT)])
-    if 'テクノロジー' in themes: body.append(_OV_TECH[day % len(_OV_TECH)])
-    if '社会'        in themes: body.append(_OV_SOC[day  % len(_OV_SOC)])
-    closing = _OV_CLOSINGS[day % len(_OV_CLOSINGS)]
-    parts = [intro] + body[:3] + [closing]
-    return ''.join(parts)
-
-
-def generate_news_overview(news: dict) -> dict:
-    """全カテゴリのニュースを横断分析し、主要ニュース整理テキストを生成する"""
-    global _ai_cache, _ai_cache_ts
-    day = datetime.now(JST).timetuple().tm_yday
-    now = datetime.now(JST)
-
-    # ゼロパディングなし・曜日付き日付文字列
-    wday     = WEEKDAY_JP[now.weekday()]
-    date_str = f"{now.month}月{now.day}日({wday})"
-
-    themes     = _detect_themes(news)
-    highlights = []
-    for cat, emoji, color in _CAT_META:
-        arts = news.get(cat, [])
-        if arts:
-            highlights.append({'category': cat, 'emoji': emoji,
-                                'color': color, 'article': arts[0]})
-
-    # ── AI 概観テキスト（30分キャッシュ）────────────────────────────
-    if GEMINI_KEY and time.time() - _ai_cache_ts < CACHE_TTL and 'overview' in _ai_cache:
-        summary = _ai_cache['overview']
-        source  = 'gemini_cached'
-        print('[DEBUG] generate_news_overview: キャッシュ済み Gemini テキストを使用')
-    elif GEMINI_KEY:
-        print(f'[DEBUG] generate_news_overview: GEMINI_KEY 設定済み ({len(GEMINI_KEY)}文字) → API 呼び出し開始')
-        cat_lines = []
-        for cat in ['主要', '経済', '政治', '国際', 'IT・テック', '国内・社会']:
-            arts = news.get(cat, [])
-            titles = [a['title'] for a in arts[:3]]
-            if titles:
-                cat_lines.append(f"【{cat}】{'／'.join(titles)}")
-        prompt = (
-            f"本日{date_str}の主要ニュースです：\n"
-            + '\n'.join(cat_lines)
-            + "\n\n上記のニュース群を踏まえ、今日の全体的な動向を3〜4文で自然な日本語で分析してください。"
-              "カテゴリをまたいで関連する点があれば指摘してください。"
-              "文体は新聞コラムのように知的で読みやすく。"
-              "冒頭に日付や「本日は」は不要です。敬体（です・ます調）で書いてください。"
-        )
-        ai_text = _call_claude(prompt, max_tokens=320)
-        if ai_text:
-            summary = ai_text
-            _ai_cache['overview'] = summary
-            _ai_cache_ts = time.time()
-            source  = 'gemini'
-            print('[DEBUG] generate_news_overview: Gemini 生成成功 → AI テキスト使用')
-        else:
-            summary = _template_summary(day, date_str, themes)
-            source  = 'template_api_error'
-            print('[WARN] generate_news_overview: Gemini 失敗 → テンプレートにフォールバック')
-    else:
-        summary = _template_summary(day, date_str, themes)
-        source  = 'template_no_key'
-        print('[DEBUG] generate_news_overview: GEMINI_KEY 未設定 → テンプレート使用')
-
-    return {'summary': summary, 'themes': themes, 'highlights': highlights, 'source': source}
-
-
 # ─── 識者コメント生成（テンプレート＋キーワードマッチング） ───────────
 
 def _template_comment(text: str, day: int) -> str:
@@ -1284,74 +1165,6 @@ def _template_comment(text: str, day: int) -> str:
             best_cat   = expert['cat']
     templates = _COMMENT_TEMPLATES.get(best_cat, _COMMENT_TEMPLATES['その他'])
     return templates[day % len(templates)]
-
-
-def generate_shasetsu_comment(article: dict) -> dict:
-    """記事に対するAI視点コメントを生成。
-    Claude API があれば自然なテキストを生成、なければテンプレートを使用。
-    架空の人名は一切使わず、'AIによる分析' として表示する。
-    """
-    if not article:
-        return {}
-
-    url_key = article.get('link', '')
-    # コメントキャッシュ確認
-    if url_key and url_key in _ai_comment_cache:
-        return _ai_comment_cache[url_key]
-
-    day     = datetime.now(JST).timetuple().tm_yday
-    title   = article.get('title',   '')
-    summary = article.get('summary', '')[:150]
-    source  = article.get('source',  '')
-    text    = title + ' ' + source + ' ' + summary
-
-    if GEMINI_KEY:
-        prompt = (
-            f"ニュース記事：「{title}」（{source}）\n"
-            f"概要：{summary}\n\n"
-            "この記事について、社会・経済・政治など関連する文脈を踏まえた"
-            "専門的かつ分かりやすいコメントを2〜3文で書いてください。"
-            "読者が「この問題をどう捉えればよいか」「次に何を注目すべきか」が"
-            "分かる内容にしてください。敬体（です・ます調）で書いてください。"
-        )
-        comment_text = _call_claude(prompt, max_tokens=220)
-        if not comment_text:
-            comment_text = _template_comment(text, day)
-    else:
-        comment_text = _template_comment(text, day)
-
-    result = {'text': comment_text, 'label': 'AIによる分析'}
-    if url_key:
-        _ai_comment_cache[url_key] = result
-    return result
-
-
-def generate_multi_expert_comments(news: dict) -> list:
-    """カテゴリをまたいで最大3件のAI視点コメントを生成（記事の重複なし）"""
-    comments: list[dict] = []
-    seen_links: set[str] = set()
-
-    priority = ['政治', '経済', 'IT・テック', '国際', '国内・社会', '文化・科学']
-    for cat in priority:
-        arts = news.get(cat, [])
-        if not arts:
-            continue
-        article = arts[0]
-        link    = article.get('link', '')
-        if link in seen_links:
-            continue
-        result = generate_shasetsu_comment(article)
-        if not result:
-            continue
-        seen_links.add(link)
-        result = dict(result)   # シャローコピー（article を追加するため）
-        result['article']  = article
-        result['category'] = cat
-        comments.append(result)
-        if len(comments) >= 3:
-            break
-
-    return comments
 
 
 # ─── 共通ユーティリティ ──────────────────────────────────────────
@@ -1393,8 +1206,6 @@ def _refresh_ai_batch(news: dict, s_article: dict | None) -> dict:
     overview / shasetsu_comment / expert_picks を一括生成。
     ロック付きで同時呼び出しを防止（429 Too Many Requests 対策）。
     """
-    global _ai_batch_cache, _ai_batch_ts
-
     # ── キャッシュヒット（ロック前チェック：高速パス） ──────────────
     if _ai_batch_cache and time.time() - _ai_batch_ts < AI_CACHE_TTL:
         remain = int((AI_CACHE_TTL - (time.time() - _ai_batch_ts)) / 60)
@@ -1772,11 +1583,8 @@ def manifest():
 
 @app.route('/refresh', methods=['POST'])
 def refresh():
-    global _cache_ts, _ai_cache, _ai_cache_ts, _ai_comment_cache, _ai_batch_cache, _ai_batch_ts
+    global _cache_ts, _ai_batch_ts
     _cache_ts = 0.0
-    _ai_cache.clear()
-    _ai_cache_ts = 0.0
-    _ai_comment_cache.clear()
     _ai_batch_cache.clear()
     _ai_batch_ts = 0.0
     # OGP キャッシュはクリアしない（再利用してスレッド節約）
@@ -1795,7 +1603,7 @@ def health():
         import resource, sys as _sys
         r = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         rss_mb = round(r / (1024 * 1024 if _sys.platform == 'darwin' else 1024), 1)   # Linux は KB, Mac は bytes
-    except Exception:
+    except ImportError:   # Windows には resource が無い
         pass
     feeds = dict(sorted(_feed_status.items()))
     unhealthy = {k: v['state'] for k, v in feeds.items() if v['state'] != 'ok'}
