@@ -26,7 +26,7 @@ from ranking import (   # noqa: F401  一部は tests が app.○○ として�
     TITLE_FOLD_SIM, TITLE_CROSS_SIM, EVENT_MIN_SHARED, _TRAILING_SRC_RE, title_grams,
     build_title_idf, title_similarity, shared_tokens, fold_duplicates, event_groups,
     source_trust, title_specificity, coverage_counts, lead_score, demote_off_topic, LEAD_ORDER,
-    pick_lead, dedupe_across_categories, diversify, _POLITICS_EXCLUDE_RE,
+    pick_lead, arrange_categories, dedupe_across_categories, diversify, _POLITICS_EXCLUDE_RE,
 )
 
 JST = ZoneInfo('Asia/Tokyo')
@@ -134,6 +134,7 @@ _KEYWORD_FEEDS = {
 _cache: dict = {}
 _cache_ts: float = 0.0
 CACHE_TTL = 1800  # 30分
+FEED_WORKERS = 6     # フィードの並列取得数（512MB制限内でバランス）
 
 # ─── Pixabay API（画像フォールバック。Render環境変数 PIXABAY_API_KEY を設定） ──
 PIXABAY_KEY = os.environ.get('PIXABAY_API_KEY', '')
@@ -984,66 +985,53 @@ def safe_link(link: str) -> str:
     return link if scheme in ('http', 'https') else '#'
 
 
-def get_all_news() -> dict:
-    global _cache, _cache_ts
-    if time.time() - _cache_ts < CACHE_TTL and _cache:
-        return _cache
+def _fetch_all_feeds() -> dict:
+    """全フィードを並列取得し、{(カテゴリ, ソース名): 記事リスト} を返す。失敗したフィードは空リスト。
 
-    # ── 全フィードを並列取得（max_workers=6：512MB制限内でバランス）──
-    # 35フィードを逐次→並列にすることで10〜30秒→3〜6秒程度に短縮
-    tasks: list[tuple[str, str, str]] = [
-        (src, url, category)
-        for category, sources in FEEDS.items()
-        for src, url in sources
-    ]
-
-    # フィード取得用スレッドプール（使い捨て：メモリ解放のため with で閉じる）
-    raw_results: dict[tuple[str, str], list] = {}  # (category, src) → articles
-    with ThreadPoolExecutor(max_workers=6, thread_name_prefix='feed') as pool:
+    35フィードを逐次→並列にすることで10〜30秒→3〜6秒程度に短縮。
+    スレッドプールは使い捨て（メモリ解放のため with で閉じる）。
+    """
+    raw_results: dict[tuple[str, str], list] = {}
+    with ThreadPoolExecutor(max_workers=FEED_WORKERS, thread_name_prefix='feed') as pool:
         future_map = {
-            pool.submit(fetch_feed, src, url, cat): (src, url, cat)
-            for src, url, cat in tasks
+            pool.submit(fetch_feed, src, url, category): (category, src)
+            for category, sources in FEEDS.items()
+            for src, url in sources
         }
         for future in as_completed(future_map):
-            src, url, cat = future_map[future]
+            category, src = future_map[future]
             try:
-                raw_results[(cat, src)] = future.result()
+                raw_results[(category, src)] = future.result()
             except Exception as e:
                 print(f'[WARN] {src} 並列取得例外: {e}')
-                raw_results[(cat, src)] = []
+                raw_results[(category, src)] = []
+    return raw_results
 
-    # カテゴリごとに公開日時の降順で整形（先頭＝最新記事）
+
+def _merge_by_category(raw_results: dict) -> dict:
+    """フィード別の記事をカテゴリごとにまとめ、公開日時の降順（先頭＝最新記事）に並べる"""
     result = {}
     for category, sources in FEEDS.items():
         merged = [a for src, _ in sources for a in raw_results.get((category, src), [])]
         merged.sort(key=lambda a: a.get('ts') or 0, reverse=True)
         result[category] = merged
+    return result
 
+
+def get_all_news() -> dict:
+    """全カテゴリの記事を返す（CACHE_TTL 秒キャッシュ）。取得 → 翻訳 → 重複整理 → 並べ替えの順に処理する"""
+    global _cache, _cache_ts, _lead_info
+    if time.time() - _cache_ts < CACHE_TTL and _cache:
+        return _cache
+
+    result = _merge_by_category(_fetch_all_feeds())
     translate_pending_with_gemini(result)        # Google 翻訳に失敗した英語記事を Gemini で一括翻訳
     idf = build_title_idf(result)                # 見出し類似度の重み（このビルドの全見出しから）
     result = dedupe_across_categories(result, idf)   # カテゴリ横断の同一記事を除去（リンク一致＋ほぼ同じ見出し）
     result = {c: fold_duplicates(arts, idf) for c, arts in result.items()}   # 他社の同じ記事を代表1件に畳む
-    # 上位7件で「同一ソース2件まで」「同一イベント（地震の続報群など）2件まで」を同時に満たすよう並べ替え
-    # 先頭記事を重要度スコアで選ぶ（diversify は先頭をそのまま残すので、その前に行う）
-    global _lead_info
-    cov, now = coverage_counts(result), time.time()
-    _lead_info = {}
+    result, _lead_info, demoted = arrange_categories(result, time.time())
     _demoted.clear()
-    for c in list(result):
-        for a in result[c]:
-            a['coverage'] = cov.get(id(a), 0)   # 「あなた向け」枠の重要度計算でも使う
-        result[c], n_off = demote_off_topic(c, result[c])
-        if n_off:
-            _demoted[c] = n_off
-    chosen: list = []   # 先に決めたカテゴリ先頭の見出しトークン
-    for c in sorted(result, key=lambda c: LEAD_ORDER.index(c) if c in LEAD_ORDER else len(LEAD_ORDER)):
-        n_on = len(result[c]) - _demoted.get(c, 0)   # カテゴリ外の記事は先頭候補にしない
-        head, info = pick_lead(result[c][:n_on], cov, now, c, avoid=chosen if c in LEAD_ORDER else None)
-        result[c] = head + result[c][n_on:]
-        _lead_info[c] = info
-        if c in LEAD_ORDER and head:
-            chosen.append(title_grams(head[0].get('title', '')))
-    result = {c: diversify(arts, events=event_groups(arts)) for c, arts in result.items()}
+    _demoted.update(demoted)
     _cache = result
     _cache_ts = time.time()
     # RSSに画像がない記事の og:image をバックグラウンドで非同期取得（ページ表示をブロックしない）

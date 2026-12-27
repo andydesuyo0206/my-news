@@ -310,3 +310,32 @@ def diversify(articles: list, top_n: int = DIVERSE_TOP_N, per_source: int = DIVE
     while len(top) < top_n and rest:
         top.append(rest.pop(0))
     return top + rest
+
+
+def arrange_categories(result: dict, now: float) -> tuple[dict, dict, dict]:
+    """カテゴリごとに「カテゴリ外を末尾へ → 先頭記事を選定 → 配信元・同一イベントを分散」の順で並べ替える。
+    diversify は先頭をそのまま残すので、先頭の選定はその前に行う。
+    (並べ替え後, カテゴリ → 先頭の選定内訳, カテゴリ → 末尾へ回した件数) を返す。
+    各記事には 'coverage'（話題性）を書き込む（「あなた向け」枠の重要度計算でも使う）。"""
+    coverage = coverage_counts(result)
+    result = dict(result)
+    lead_info: dict = {}
+    demoted: dict = {}
+    for c, arts in result.items():
+        for a in arts:
+            a['coverage'] = coverage.get(id(a), 0)
+        result[c], n_off = demote_off_topic(c, arts)
+        if n_off:
+            demoted[c] = n_off
+
+    chosen: list = []   # 先に決めたカテゴリ先頭の見出しトークン
+    for c in sorted(result, key=lambda c: LEAD_ORDER.index(c) if c in LEAD_ORDER else len(LEAD_ORDER)):
+        n_on = len(result[c]) - demoted.get(c, 0)   # カテゴリ外の記事は先頭候補にしない
+        head, lead_info[c] = pick_lead(result[c][:n_on], coverage, now, c,
+                                       avoid=chosen if c in LEAD_ORDER else None)
+        result[c] = head + result[c][n_on:]
+        if c in LEAD_ORDER and head:
+            chosen.append(title_grams(head[0].get('title', '')))
+
+    # 上位では「同一ソース」「同一イベント（地震の続報群など）」の上限を同時に満たすよう並べ替える
+    return {c: diversify(arts, events=event_groups(arts)) for c, arts in result.items()}, lead_info, demoted
