@@ -206,6 +206,19 @@ _OFF_TOPIC = {
 }
 
 
+# 家庭向けハウツーだけを追加判定。経済・政策としての電気料金報道は除外しない。
+_ECON_HOME_TOPIC = re.compile(r'冷蔵庫|エアコン|暖房|給湯器|洗濯機|家電|電気代|光熱費|食費|日用品|買い物')
+_ECON_HOWTO = re.compile(r'節約(?:する)?(?:コツ|方法|術|ワザ|技)|節電(?:の|する)?(?:コツ|方法|術|ワザ|技)|'
+                         r'節約できる|電気代を(?:抑える|減らす|安くする)|おすすめ(?:の)?(?:節約|節電)')
+_ECON_PUBLIC_CONTEXT = re.compile(r'政府|経産省|総務省|日銀|補助金|政策|規制|料金改定|値上げ|値下げ|'
+                                 r'物価|消費者物価|賃金|景気|統計|決算|業績|市場|電力会社|企業|調査結果')
+
+
+def _is_econ_home_howto(title: str) -> bool:
+    return bool(_ECON_HOME_TOPIC.search(title) and _ECON_HOWTO.search(title)
+                and not _ECON_PUBLIC_CONTEXT.search(title))
+
+
 def demote_off_topic(category: str, articles: list) -> tuple[list, int]:
     """カテゴリ外と判定した記事を（順序を保って）末尾へ。(並べ替え後, 件数) を返す"""
     pat = _OFF_TOPIC.get(category)
@@ -213,7 +226,11 @@ def demote_off_topic(category: str, articles: list) -> tuple[list, int]:
         return articles, 0
     on, off = [], []
     for a in articles:
-        (off if pat.search(_TRAILING_SRC_RE.sub('', a.get('title', '')) + ' ' + _ATTRIB_TAIL(a)) else on).append(a)
+        title = _TRAILING_SRC_RE.sub('', a.get('title', ''))
+        matched = pat.search(title + ' ' + _ATTRIB_TAIL(a))
+        if category == '経済' and _is_econ_home_howto(title):
+            matched = True
+        (off if matched else on).append(a)
     return on + off, len(off)
 
 
