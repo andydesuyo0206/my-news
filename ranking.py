@@ -5,6 +5,7 @@
 import math
 import re
 import urllib.parse
+import unicodedata
 
 # 政治語を含んでいてもスポーツ・芸能の話題は除外（例:「首相杯」「国会議員野球大会」など）
 # 災害の速報（例:「政府が官邸連絡室を設置 …震度5強」）は政府の語を含んでも社会面の話題なので除外する
@@ -206,6 +207,30 @@ _OFF_TOPIC = {
 }
 
 
+# 家庭向けハウツーだけを追加判定。経済・政策としての電気料金報道は除外しない。
+_ECON_HOME_TOPIC = re.compile(r'冷蔵庫|エアコン|暖房|給湯器|洗濯機|家電|電気代|光熱費|食費|日用品|買い物|ガス代')
+# 実見出しの表記ゆれ（「節約」の裏ワザ、節約する少しの工夫、節電のウソ・ホント）を限定的に扱う。
+# 節約・節電だけでは判定せず、具体的なハウツー表現との組合せを必須にする。
+_ECON_HOWTO = re.compile(r'節(?:約|電)(?:の|する)?(?:コツ|方法|術|小?ワザ|技|テク(?:ニック)?)|'
+                         r'節約する(?:ほんの)?(?:少しの)?工夫|'
+                         r'節約[^。！？!?]{0,24}(?:裏ワザ|裏技)|'
+                         r'節電[」』"”]?(?:の)?(?:ウソ・ホント|嘘と本当)|'
+                         r'節約できる|電気代を(?:抑える|減らす|安くする)|おすすめ(?:の)?(?:節約|節電)')
+_ECON_PUBLIC_CONTEXT = re.compile(r'政府|経産省|経済産業省|総務省|環境省|日銀|補助金|政策|規制|料金改定|値上げ|値下げ|'
+                                 r'物価|消費者物価|賃金|景気|統計|決算|業績|市場|電力会社|企業|調査結果|'
+                                 r'商戦|売上|販売台数|出荷|受注|株価|工場|事業者|業界|法人向け|業務用')
+
+
+def _is_econ_home_howto(title: str) -> bool:
+    title = unicodedata.normalize('NFKC', title)
+    return bool(_ECON_HOME_TOPIC.search(title) and _ECON_HOWTO.search(title)
+                and not _ECON_PUBLIC_CONTEXT.search(title))
+
+
+def _is_econ_home_article(article: dict) -> bool:
+    return _is_econ_home_howto(_TRAILING_SRC_RE.sub('', article.get('title', '')))
+
+
 def demote_off_topic(category: str, articles: list) -> tuple[list, int]:
     """カテゴリ外と判定した記事を（順序を保って）末尾へ。(並べ替え後, 件数) を返す"""
     pat = _OFF_TOPIC.get(category)
@@ -213,7 +238,11 @@ def demote_off_topic(category: str, articles: list) -> tuple[list, int]:
         return articles, 0
     on, off = [], []
     for a in articles:
-        (off if pat.search(_TRAILING_SRC_RE.sub('', a.get('title', '')) + ' ' + _ATTRIB_TAIL(a)) else on).append(a)
+        title = _TRAILING_SRC_RE.sub('', a.get('title', ''))
+        matched = pat.search(title + ' ' + _ATTRIB_TAIL(a))
+        if category == '経済' and _is_econ_home_article(a):
+            matched = True
+        (off if matched else on).append(a)
     return on + off, len(off)
 
 
@@ -338,4 +367,16 @@ def arrange_categories(result: dict, now: float) -> tuple[dict, dict, dict]:
             chosen.append(title_grams(head[0].get('title', '')))
 
     # 上位では「同一ソース」「同一イベント（地震の続報群など）」の上限を同時に満たすよう並べ替える
-    return {c: diversify(arts, events=event_groups(arts)) for c, arts in result.items()}, lead_info, demoted
+    # 家庭向けハウツーだけは分散処理で上位へ戻さない。その他の記事と他カテゴリは従来どおり。
+    # 経済記事が7件未満でも全件保持し、ハウツーは経済記事の後ろに置く。
+    arranged = {}
+    for c, arts in result.items():
+        if c == '経済':
+            normal, home = [], []
+            for a in arts:
+                (home if _is_econ_home_article(a) else normal).append(a)
+            arranged[c] = diversify(normal, events=event_groups(normal)) + home
+        else:
+            arranged[c] = diversify(arts, events=event_groups(arts))
+    return arranged, lead_info, demoted
+
