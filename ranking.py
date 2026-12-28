@@ -206,6 +206,30 @@ _OFF_TOPIC = {
 }
 
 
+
+# 2026-12-28 13:30 本番診断で実測した経済欄の文化人物記事・商品感想集だけを追加。
+# 「ライフ」等の媒体側カテゴリや「ランキング」単独では判定しない。
+_ECON_LIFESTYLE_SOURCES = ('東洋経済', 'ダイヤモンドOL', 'プレジデントOL', 'Yahoo! 経済')
+_ECON_PUBLISHER_TAIL = re.compile(r'\s*[|｜]\s*[^|｜]+\s*[|｜]\s*東洋経済オンライン\s*$')
+_ECON_CULTURE_PROFILE = re.compile(
+    r'(?:作曲家|歌手|俳優|声優|映画監督|漫画家)[^。！？!?]{0,42}(?:苦悩|半生|生涯|人生|素顔)|'
+    r'(?:俳優|声優)ランキング')
+_ECON_REVIEW_ROUNDUP = re.compile(
+    r'(?:買って|食べて)(?:良かった|よかった|よかったと)[^。！？!?]{0,20}(?:[0-9０-９]+選|逸品|スイーツ|ご飯|メニュー)')
+# 文化産業の経済、企業・政策・市場の報道を保護する。見出しの媒体名は除外して判定。
+_ECON_NEWS_CONTEXT = re.compile(
+    r'経済|政府|日銀|政策|規制|補助金|物価|賃金|市場|株価|業績|決算|売上|販売台数|'
+    r'興行収入|市場規模|産業|業界|企業|買収|投資|資金調達|事業|商戦|価格改定|値上げ|値下げ|雇用')
+
+
+def _is_econ_lifestyle_article(article: dict) -> bool:
+    if article.get('source', '') not in _ECON_LIFESTYLE_SOURCES:
+        return False
+    title = _ECON_PUBLISHER_TAIL.sub('', _TRAILING_SRC_RE.sub('', article.get('title', '')))
+    return bool((_ECON_CULTURE_PROFILE.search(title) or _ECON_REVIEW_ROUNDUP.search(title))
+                and not _ECON_NEWS_CONTEXT.search(title))
+
+
 def demote_off_topic(category: str, articles: list) -> tuple[list, int]:
     """カテゴリ外と判定した記事を（順序を保って）末尾へ。(並べ替え後, 件数) を返す"""
     pat = _OFF_TOPIC.get(category)
@@ -213,7 +237,10 @@ def demote_off_topic(category: str, articles: list) -> tuple[list, int]:
         return articles, 0
     on, off = [], []
     for a in articles:
-        (off if pat.search(_TRAILING_SRC_RE.sub('', a.get('title', '')) + ' ' + _ATTRIB_TAIL(a)) else on).append(a)
+        matched = pat.search(_TRAILING_SRC_RE.sub('', a.get('title', '')) + ' ' + _ATTRIB_TAIL(a))
+        if category == '経済' and _is_econ_lifestyle_article(a):
+            matched = True
+        (off if matched else on).append(a)
     return on + off, len(off)
 
 
@@ -338,4 +365,15 @@ def arrange_categories(result: dict, now: float) -> tuple[dict, dict, dict]:
             chosen.append(title_grams(head[0].get('title', '')))
 
     # 上位では「同一ソース」「同一イベント（地震の続報群など）」の上限を同時に満たすよう並べ替える
-    return {c: diversify(arts, events=event_groups(arts)) for c, arts in result.items()}, lead_info, demoted
+    arranged = {}
+    for c, arts in result.items():
+        # 新規の対象だけは配信元分散で上位への復帰を許さない。他の既存ルールを変更しない。
+        if c == '経済':
+            normal, lifestyle = [], []
+            for a in arts:
+                (lifestyle if _is_econ_lifestyle_article(a) else normal).append(a)
+            arranged[c] = diversify(normal, events=event_groups(normal)) + lifestyle
+        else:
+            arranged[c] = diversify(arts, events=event_groups(arts))
+    return arranged, lead_info, demoted
+
