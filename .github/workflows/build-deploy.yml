@@ -49,11 +49,23 @@ jobs:
       - name: build static site
         run: python build_static.py
         env:
+          RANKING_DIAGNOSTICS_PATH: ${{ runner.temp }}/ranking-diagnostics.json
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           # 3.8-flash は思考込みで60秒を超えることがあるため、ビルドでは待ち時間を延長
           GEMINI_TIMEOUT_SEC: '150'
           GEMINI_DEADLINE_SEC: '270'
+
+      # 公開Pagesとは別の短期診断成果物。公開RSS由来の最小情報だけを保存する。
+      - name: upload ranking diagnostics
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ranking-diagnostics
+          path: ${{ runner.temp }}/ranking-diagnostics.json
+          retention-days: 1
+          if-no-files-found: warn
 
       - uses: actions/cache/save@v6
         if: always()

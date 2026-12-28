@@ -1029,7 +1029,13 @@ def get_all_news() -> dict:
     idf = build_title_idf(result)                # 見出し類似度の重み（このビルドの全見出しから）
     result = dedupe_across_categories(result, idf)   # カテゴリ横断の同一記事を除去（リンク一致＋ほぼ同じ見出し）
     result = {c: fold_duplicates(arts, idf) for c, arts in result.items()}   # 他社の同じ記事を代表1件に畳む
-    result, _lead_info, demoted = arrange_categories(result, time.time())
+    # 診断は静的ビルドの明示的な opt-in のみ。通常のランキング・公開内容は不変。
+    if app.config.get('STATIC_MODE') and os.environ.get('RANKING_DIAGNOSTICS_PATH'):
+        from ranking_diagnostics import rank_with_diagnostics
+        result, _lead_info, demoted = rank_with_diagnostics(
+            result, time.time(), arrange_categories, os.environ['RANKING_DIAGNOSTICS_PATH'])
+    else:
+        result, _lead_info, demoted = arrange_categories(result, time.time())
     _demoted.clear()
     _demoted.update(demoted)
     _cache = result
