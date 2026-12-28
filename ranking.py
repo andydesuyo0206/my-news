@@ -250,6 +250,78 @@ def _ATTRIB_TAIL(a: dict) -> str:
     return m.group(1) if m else ''
 
 
+
+# 経済欄の積極的な優先表示（2026-12-28 本番228件のレビューより）。
+# 単語「企業」「経済」「お金」だけで加点しない。具体的な経済イベント/指標と動きの組み合わせを使う。
+_ECON_POLICY_ACTOR = re.compile(r'日銀|中央銀行|米連邦準備制度|FRB|FOMC|ECB|連邦準備理事会|金融政策')
+_ECON_POLICY_ACTION = re.compile(r'利上げ|利下げ|政策金利|金利据え置き|金融緩和|金融引き締め|量的緩和')
+_ECON_MARKET = re.compile(r'株価|株式市場|株式相場|日経平均|TOPIX|ダウ平均|S&P|ナスダック|ニフティ指数|為替|円相場|金価格|国債利回り|インド株')
+_ECON_MARKET_ACTION = re.compile(r'上昇|下落|急落|急騰|反発|続伸|続落|値上がり|値下がり|高値|安値|売り注文|買い注文|更新|連勝')
+_ECON_MARKET_FORECAST = re.compile(r'目指す|目指し|見通し|見込み|予想|予測|展望|可能性')
+_ECON_MACRO = re.compile(r'鉱工業生産指数|消費者物価指数|企業物価指数|GDP|国内総生産|失業率|雇用統計|貿易収支|経常収支|実質賃金|景気動向指数')
+_ECON_MACRO_ACTION = re.compile(r'発表|上昇|下落|増加|減少|上回|下回|前年比|前月比|前年同期比|前月|速報|改定|悪化|改善')
+_ECON_CORPORATE = re.compile(r'企業|会社|銀行|FG|グループ|大手|半導体|自動車|製造|小売|物流|製薬|通信')
+_ECON_CORPORATE_ACT = re.compile(r'買収|合併|事業売却|業務提携|資本提携|経営統合|量産決定|設備投資|決算|業績|営業利益|純利益|売上高')
+_ECON_CORPORATE_METRIC = re.compile(r'決算|業績|営業利益|純利益|売上高|経営統合|資本提携|業務提携')
+_ECON_CORPORATE_MATERIAL = re.compile(r'買収の方針|買収を発表|買収で合意|合併で合意|経営統合|業務提携で基本合意|量産決定|増益|減益|黒字|赤字|上方修正|下方修正|最高益|過去最高|[0-9０-９]+(?:兆|億)円')
+_ECON_INDUSTRY = re.compile(r'半導体|輸入EV|電気自動車|輸出規制|供給網|サプライチェーン|エネルギー|人工知能|造船|ペロブスカイト')
+_ECON_INDUSTRY_ACT = re.compile(r'輸出規制|規制法|規制に転換|規制強化|法案|量産決定|シェア競争|設備投資|供給不足|供給網再編')
+# 記事の経済的重要性ではない、個人向け比較・ランキング・感想・予想のみの見出し。
+_ECON_PRIORITY_PERSONAL = re.compile(r'買って(?:良かった|よかった)|食べて(?:良かった|よかった)|個人的に|俳優ランキング|口コミ情報|'
+                                     r'お得な|節約(?:術|のコツ|方法)|貯金のコツ|個人の感想|おすすめ[0-9０-９]+選|おすすめ銘柄|銘柄ランキング|買うべき|必ず上がる|爆益')
+_ECON_PRIORITY_FORECAST = re.compile(r'大予測|来年の展望|相場動かす材料を先読み|予想ランキング')
+ECON_PRIORITY_MAX_AGE_H = 12.0
+ECON_PRIORITY_MAX_ADVANCE = 24.0
+ECON_PRIORITY_LEAD_BONUS = 1.35
+
+
+def economic_importance(article: dict) -> tuple[str, float]:
+    """見出しだけで明示的に確認できる経済イベントの種類と基礎点（0〜1）。
+    判定は編集上のヒューリスティックであり、記事本文の真偽や重要性を保証しない。
+    """
+    title = _ECON_PUBLISHER_TAIL.sub('', _TRAILING_SRC_RE.sub('', article.get('title', '')))
+    if not title or _ECON_PRIORITY_PERSONAL.search(title) or _ECON_PRIORITY_FORECAST.search(title):
+        return '', 0.0
+    if demote_off_topic('経済', [article])[1]:
+        return '', 0.0
+    if _ECON_POLICY_ACTOR.search(title) and _ECON_POLICY_ACTION.search(title):
+        return 'monetary_policy', 1.0
+    if _ECON_MACRO.search(title) and _ECON_MACRO_ACTION.search(title):
+        return 'macro_indicator', 0.95
+    if (_ECON_MARKET.search(title) and _ECON_MARKET_ACTION.search(title)
+            and not _ECON_MARKET_FORECAST.search(title)):
+        return 'market_move', 0.90
+    if ((_ECON_CORPORATE.search(title) or _ECON_CORPORATE_METRIC.search(title)) and _ECON_CORPORATE_ACT.search(title)
+            and _ECON_CORPORATE_MATERIAL.search(title)):
+        return 'corporate_event', 0.90
+    if _ECON_INDUSTRY.search(title) and _ECON_INDUSTRY_ACT.search(title):
+        return 'industry_change', 0.85
+    return '', 0.0
+
+
+def economic_priority(article: dict, now: float) -> tuple[str, float]:
+    """鮮度に応じた加点。日時不明・未来日時・12時間以上には加点しない。"""
+    ts = article.get('ts')
+    if not isinstance(ts, (float, int)) or not math.isfinite(ts) or ts <= 0:
+        return '', 0.0
+    age = (now - ts) / 3600
+    if age < 0 or age >= ECON_PRIORITY_MAX_AGE_H:
+        return '', 0.0
+    kind, impact = economic_importance(article)
+    return kind, impact * (1 - age / ECON_PRIORITY_MAX_AGE_H)
+
+
+def promote_economic_news(articles: list, now: float) -> list:
+    """重要イベントだけに、鮮度に応じ最大24順位分の優先クレジットを付与。
+    非対象同士の元の順序を維持し、削除しない。先頭選定・配信元/イベント分散は後段で行う。
+    """
+    scored = []
+    for i, a in enumerate(articles):
+        _, priority = economic_priority(a, now)
+        scored.append((i - ECON_PRIORITY_MAX_ADVANCE * priority, i, a))
+    return [a for _, _, a in sorted(scored, key=lambda row: row[:2])]
+
+
 LEAD_REPEAT_PENALTY = 0.8   # 他カテゴリの先頭と同じ出来事の記事は先頭にしにくくする（要約下のカードの重複回避）
 # 先頭を決める順（重要なカテゴリから）。主要は要約下のカードに出ないので重複判定の対象外
 LEAD_ORDER = ['政治', '経済', '国際', '国内・社会', 'IT・テック', '文化・科学']
@@ -263,6 +335,12 @@ def pick_lead(articles: list, coverage: dict, now: float, category: str = '',
     scored = []
     for i, a in enumerate(articles[:pool]):
         sc = lead_score(a, coverage.get(id(a), 0), now, category)
+        if category == '経済':
+            kind, priority = economic_priority(a, now)
+            if priority > 0:
+                bonus = ECON_PRIORITY_LEAD_BONUS * priority
+                sc = {**sc, 'score': round(sc['score'] + bonus, 3),
+                      'economic_priority': round(bonus, 3), 'economic_event': kind}
         if avoid:
             g = title_grams(a.get('title', ''))
             if any(shared_tokens(g, x) >= EVENT_MIN_SHARED for x in avoid):
@@ -358,7 +436,10 @@ def arrange_categories(result: dict, now: float) -> tuple[dict, dict, dict]:
     chosen: list = []   # 先に決めたカテゴリ先頭の見出しトークン
     for c in sorted(result, key=lambda c: LEAD_ORDER.index(c) if c in LEAD_ORDER else len(LEAD_ORDER)):
         n_on = len(result[c]) - demoted.get(c, 0)   # カテゴリ外の記事は先頭候補にしない
-        head, lead_info[c] = pick_lead(result[c][:n_on], coverage, now, c,
+        eligible = result[c][:n_on]
+        if c == '経済':
+            eligible = promote_economic_news(eligible, now)
+        head, lead_info[c] = pick_lead(eligible, coverage, now, c,
                                        avoid=chosen if c in LEAD_ORDER else None)
         result[c] = head + result[c][n_on:]
         if c in LEAD_ORDER and head:
